@@ -7,12 +7,33 @@ import type {
   PolicyRule,
   ReasonItem,
 } from "./types.js";
-import { toMicros, fromMicros } from "./money.js";
-import { findRedeemableGrant, grantTtlSeconds } from "./grant.js";
-import { normalizeRecipient } from "./recipient.js";
+import { DEFAULT_CURRENCY, formatMoney, toMicros, fromMicros } from "./money.js";
+import {
+  denialTtlSeconds,
+  findActiveDenial,
+  findRedeemableGrant,
+  grantTtlSeconds,
+} from "./grant.js";
+import { normalizeRecipient, recipientTotalKey } from "./recipient.js";
 
 function ledgerKey(actor: string, resource: string): string {
   return `${actor}|${resource}`;
+}
+
+/** The currency every amount in this policy is in. */
+export function policyCurrency(policy: Policy): string {
+  return (policy.currency ?? DEFAULT_CURRENCY).toUpperCase();
+}
+
+/**
+ * The request's currency when it carries an amount in a currency other than
+ * the policy's, else undefined. Such an amount is never compared to limits:
+ * 1900 GBP is not 1900 EUR, and Shotoku does not convert.
+ */
+function foreignCurrency(request: AuthorizeRequest, policy: Policy): string | undefined {
+  if (request.amount === undefined || request.currency === undefined) return undefined;
+  const currency = request.currency.toUpperCase();
+  return currency !== policyCurrency(policy) ? currency : undefined;
 }
 
 /**
@@ -109,67 +130,102 @@ function evaluateRules(
     return { status: matchedRule.verdict, reasons };
   }
 
+  const currency = policyCurrency(policy);
+  const money = (value: number): string => formatMoney(value, currency);
+  const foreign = foreignCurrency(request, policy);
+  const amount = foreign === undefined ? request.amount : undefined;
+
   // A missing amount is not a zero amount. The limits below cannot be checked
   // without one, and the call that omits it can be the most expensive there is
   // (PayPal's create_refund without an amount refunds the whole capture). So a
   // human decides, and a grant from that approval is what lets the retry pass.
-  if (request.amount === undefined) {
+  // An amount in another currency is as good as missing.
+  if (amount === undefined) {
     const limits = [
       matchedRule.maxAmount !== undefined
-        ? `$${matchedRule.maxAmount} per-transaction limit`
+        ? `${money(matchedRule.maxAmount)} per-transaction limit`
         : undefined,
       matchedRule.maxDailyAmount !== undefined
-        ? `$${matchedRule.maxDailyAmount} daily limit`
+        ? `${money(matchedRule.maxDailyAmount)} daily limit`
         : undefined,
     ].filter((limit): limit is string => limit !== undefined);
 
     if (limits.length > 0) {
+      const lead =
+        foreign !== undefined
+          ? `Amount is in ${foreign} but this policy's limits are in ${currency}`
+          : "Amount unknown";
       return {
         status: "pending_approval",
         reasons: [
           ...reasons,
           {
             type: "escalated",
-            text: `Amount unknown; the ${limits.join(" and ")} cannot be checked`,
+            text: `${lead}; the ${limits.join(" and ")} cannot be checked`,
           },
         ],
       };
     }
   }
 
-  if (request.amount !== undefined && matchedRule.maxAmount !== undefined) {
-    if (toMicros(request.amount) > toMicros(matchedRule.maxAmount)) {
+  if (amount !== undefined && matchedRule.maxAmount !== undefined) {
+    if (toMicros(amount) > toMicros(matchedRule.maxAmount)) {
       return overLimit(
         matchedRule,
         reasons,
         "limit_check",
-        `Amount $${request.amount} exceeds per-transaction limit of $${matchedRule.maxAmount}`,
+        `Amount ${money(amount)} exceeds per-transaction limit of ${money(matchedRule.maxAmount)}`,
       );
     }
     reasons.push({
       type: "limit_check",
-      text: `Amount $${request.amount} is within per-transaction limit of $${matchedRule.maxAmount}`,
+      text: `Amount ${money(amount)} is within per-transaction limit of ${money(matchedRule.maxAmount)}`,
     });
   }
 
   if (matchedRule.maxDailyAmount !== undefined) {
-    const key = ledgerKey(request.actor, request.resource);
-    const spentMicros = ledger.dailyTotals[key] ?? 0;
-    const incomingMicros = toMicros(request.amount ?? 0);
+    const limit = money(matchedRule.maxDailyAmount);
+    const perRecipient = matchedRule.dailyLimitPer === "recipient";
+
+    // Fail closed, like an unknown amount: a per-counterparty ceiling with no
+    // counterparty to count against is no ceiling at all.
+    if (perRecipient && (request.recipient === undefined || ledger.recipientTotals === undefined)) {
+      const lead =
+        request.recipient === undefined
+          ? "Counterparty unknown"
+          : "Per-counterparty totals are unavailable";
+      return {
+        status: "pending_approval",
+        reasons: [
+          ...reasons,
+          { type: "escalated", text: `${lead}; the ${limit} daily limit per counterparty cannot be checked` },
+        ],
+      };
+    }
+
+    const spentMicros =
+      perRecipient && request.recipient !== undefined && ledger.recipientTotals !== undefined
+        ? (ledger.recipientTotals[
+            recipientTotalKey(request.actor, request.resource, request.recipient)
+          ] ?? 0)
+        : (ledger.dailyTotals[ledgerKey(request.actor, request.resource)] ?? 0);
+    const incomingMicros = toMicros(amount ?? 0);
     const limitMicros = toMicros(matchedRule.maxDailyAmount);
     const totalMicros = spentMicros + incomingMicros;
+    const to = perRecipient ? ` to ${request.recipient}` : "";
+    const forRecipient = perRecipient ? ` for ${request.recipient}` : "";
 
     if (totalMicros > limitMicros) {
       return overLimit(
         matchedRule,
         reasons,
         "budget_check",
-        `Daily total $${fromMicros(totalMicros)} would exceed daily limit of $${matchedRule.maxDailyAmount}`,
+        `Daily total ${money(fromMicros(totalMicros))}${to} would exceed daily limit of ${limit}`,
       );
     }
     reasons.push({
       type: "budget_check",
-      text: `Daily budget remaining: $${fromMicros(limitMicros - totalMicros)}`,
+      text: `Daily budget remaining${forRecipient}: ${money(fromMicros(limitMicros - totalMicros))}`,
     });
   }
 
@@ -216,6 +272,25 @@ export function applyBudgets(
   );
   if (budgets.length === 0) return result;
 
+  const currency = policyCurrency(policy);
+  const money = (value: number): string => formatMoney(value, currency);
+
+  // Denied rather than held: a grant would come straight back here, and an
+  // amount in another currency still could not be checked.
+  const foreign = foreignCurrency(request, policy);
+  if (foreign !== undefined) {
+    return {
+      status: "denied",
+      reasons: [
+        ...result.reasons,
+        {
+          type: "budget_check",
+          text: `Agent budgets are in ${currency} and cannot be checked against an amount in ${foreign}`,
+        },
+      ],
+    };
+  }
+
   const actorTotals = ledger.actorTotals;
   if (actorTotals === undefined) {
     return {
@@ -255,14 +330,14 @@ export function applyBudgets(
           ...reasons,
           {
             type: "budget_check",
-            text: `${label}: total $${fromMicros(totalMicros)} would exceed $${budget.maxDailyAmount} across all resources`,
+            text: `${label}: total ${money(fromMicros(totalMicros))} would exceed ${money(budget.maxDailyAmount)} across all resources`,
           },
         ],
       };
     }
     reasons.push({
       type: "budget_check",
-      text: `${label}: $${fromMicros(limitMicros - totalMicros)} remaining across all resources`,
+      text: `${label}: ${money(fromMicros(limitMicros - totalMicros))} remaining across all resources`,
     });
   }
 
@@ -312,6 +387,40 @@ export function applyGrant(
   return {
     result: { status: "approved", reasons },
     grant: { approvalId: grant.approvalId, decisionId: grant.decisionId },
+  };
+}
+
+/**
+ * Makes a human "no" stick: a `pending_approval` verdict for a request a human
+ * already denied becomes `denied`, so a retrying agent cannot ask the same
+ * question again and again until someone taps the wrong button.
+ *
+ * Only ever pending → denied. A rule that approves outright is not overridden:
+ * a human who changed the policy meant to.
+ */
+export function applyDenial(
+  result: EvaluationResult,
+  request: AuthorizeRequest,
+  policy: Policy,
+  ledger: LedgerSnapshot,
+  now: Date,
+): EvaluationResult {
+  if (result.status !== "pending_approval") return result;
+
+  const ttl = denialTtlSeconds(policy);
+  const denial = findActiveDenial(request, ledger.openDenials ?? [], ttl, now);
+  if (!denial) return result;
+
+  const until = new Date(new Date(denial.deniedAt).getTime() + ttl * 1_000).toISOString();
+  return {
+    status: "denied",
+    reasons: [
+      ...result.reasons,
+      {
+        type: "blocked",
+        text: `A human denied this exact request (${denial.decisionId}); retries are refused until ${until}`,
+      },
+    ],
   };
 }
 

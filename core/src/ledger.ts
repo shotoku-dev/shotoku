@@ -17,12 +17,14 @@ import type {
   LedgerIntegrityReport,
   LedgerEntry,
   LedgerSnapshot,
+  OpenDenial,
   OpenGrant,
 } from "./types.js";
 import { ShotokuError, errorMessage } from "./errors.js";
 import { isAuthorizationStatus } from "./validation.js";
 import { canonicalizeLedgerPath } from "./paths.js";
 import { grantSignature } from "./grant.js";
+import { recipientTotalKey } from "./recipient.js";
 import {
   LEDGER_GENESIS_HASH,
   hashLedgerRecord,
@@ -506,7 +508,20 @@ export async function getLedgerIntegrity(
  * therefore just writing the decision that references it, which needs no new
  * record type and cannot drift out of sync with the ledger it describes.
  */
-function deriveOpenGrants(records: readonly LedgerRecord[]): readonly OpenGrant[] {
+interface HumanVerdicts {
+  readonly grants: readonly OpenGrant[];
+  readonly denials: readonly OpenDenial[];
+}
+
+/**
+ * Open grants and standing denials, in one pass over the file in order.
+ *
+ * For a given request signature, the last human verdict is the one that
+ * stands: a denial after an approval of the same request withdraws the
+ * approval's grant, and an approval after a denial supersedes the denial.
+ * File order rather than timestamps, which can tie within a millisecond.
+ */
+function deriveHumanVerdicts(records: readonly LedgerRecord[]): HumanVerdicts {
   const decisions = new Map<string, LedgerEntry>();
   const spent = new Set<string>();
 
@@ -516,31 +531,56 @@ function deriveOpenGrants(records: readonly LedgerRecord[]): readonly OpenGrant[
     if (record.grant) spent.add(record.grant.approvalId);
   }
 
-  const open: OpenGrant[] = [];
+  const grants = new Map<string, OpenGrant[]>();
+  const denials = new Map<string, OpenDenial>();
 
   for (const record of records) {
     if (!isApproval(record)) continue;
-    // A denial is recorded the same way an approval is; it grants nothing.
-    if (record.verdict !== "approved") continue;
-    if (spent.has(record.approvalId)) continue;
 
     const decision = decisions.get(record.decisionId);
     if (!decision) continue;
+    const signature = grantSignature(decision.request);
 
+    if (record.verdict === "denied") {
+      grants.delete(signature);
+      denials.set(signature, {
+        approvalId: record.approvalId,
+        decisionId: record.decisionId,
+        deniedAt: record.timestamp,
+        signature,
+      });
+      continue;
+    }
+
+    denials.delete(signature);
+    if (spent.has(record.approvalId)) continue;
+    const open = grants.get(signature) ?? [];
     open.push({
       approvalId: record.approvalId,
       decisionId: record.decisionId,
       approvedAt: record.timestamp,
-      signature: grantSignature(decision.request),
+      signature,
     });
+    grants.set(signature, open);
   }
 
-  return open;
+  return { grants: [...grants.values()].flat(), denials: [...denials.values()] };
+}
+
+function deriveOpenGrants(records: readonly LedgerRecord[]): readonly OpenGrant[] {
+  return deriveHumanVerdicts(records).grants;
 }
 
 export async function getLedgerSnapshot(
   ledgerPath: string,
-  options: { readonly now?: Date } = {},
+  options: {
+    readonly now?: Date;
+    /**
+     * Count only spend in this currency; records with no currency count as
+     * this one. Omit to count every amount, as before currencies existed.
+     */
+    readonly currency?: string;
+  } = {},
 ): Promise<LedgerSnapshot> {
   // One read for both spend totals and grants. authorize() already reads the
   // whole file twice per call; a third pass would steepen an existing quadratic
@@ -554,6 +594,8 @@ export async function getLedgerSnapshot(
   // No prototype: actor names are caller-chosen, and "__proto__" or
   // "constructor" must be just another agent.
   const actorTotals: Record<string, number> = Object.create(null);
+  const recipientTotals: Record<string, number> = Object.create(null);
+  const currency = options.currency?.toUpperCase();
 
   for (const record of records) {
     if (isApproval(record)) continue;
@@ -562,6 +604,12 @@ export async function getLedgerSnapshot(
 
     const amount = record.request.amount;
     if (amount === undefined) continue;
+    if (
+      currency !== undefined &&
+      (record.request.currency?.toUpperCase() ?? currency) !== currency
+    ) {
+      continue;
+    }
 
     const micros = toMicros(amount);
     const key = `${record.request.actor}|${record.request.resource}`;
@@ -570,13 +618,26 @@ export async function getLedgerSnapshot(
     // text, so splitting "a|b|c" back into its parts is ambiguous.
     actorTotals[record.request.actor] =
       (actorTotals[record.request.actor] ?? 0) + micros;
+
+    if (record.request.recipient !== undefined) {
+      const recipientKey = recipientTotalKey(
+        record.request.actor,
+        record.request.resource,
+        record.request.recipient,
+      );
+      recipientTotals[recipientKey] = (recipientTotals[recipientKey] ?? 0) + micros;
+    }
   }
+
+  const verdicts = deriveHumanVerdicts(records);
 
   return {
     dailyTotals,
     actorTotals,
+    recipientTotals,
     windowStart: windowStart.toISOString(),
-    openGrants: deriveOpenGrants(records),
+    openGrants: verdicts.grants,
+    openDenials: verdicts.denials,
   };
 }
 

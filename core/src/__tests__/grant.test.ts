@@ -194,7 +194,9 @@ describe("what a grant does not cover", () => {
     await deny(first.decisionId, { ledgerPath });
 
     expect(await getOpenGrants(ledgerPath)).toHaveLength(0);
-    expect((await run()).status).toBe("pending_approval");
+    // Since denials are final (denialTtlSeconds, 24 h by default), the retry
+    // is refused outright rather than asking the human again. See denial.test.ts.
+    expect((await run()).status).toBe("denied");
   });
 
   /**

@@ -2,7 +2,14 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { parse } from "yaml";
 import type { AuthorizeRequest, AuthorizeResponse, Policy } from "./types.js";
-import { applyBudgets, applyGrant, evaluatePolicy } from "./policy.js";
+import {
+  applyBudgets,
+  applyDenial,
+  applyGrant,
+  evaluatePolicy,
+  policyCurrency,
+} from "./policy.js";
+import { findToolMapping, readToolArguments } from "./arguments.js";
 import { appendDecision, getLedgerSnapshot, withLedgerLock } from "./ledger.js";
 import { buildExplanation } from "./explain.js";
 import { createReceipt } from "./receipt.js";
@@ -54,6 +61,10 @@ function safeRequestForLedger(
     ...(typeof request.amount === "number" && Number.isFinite(request.amount)
       ? { amount: request.amount }
       : {}),
+    // Part of the grant signature when present, like recipient.
+    ...(typeof request.currency === "string" && request.currency
+      ? { currency: request.currency.toUpperCase() }
+      : {}),
     // Matched by `recipients` rules and bound into the grant signature, so it
     // must survive for the same reason as the fingerprint below.
     ...(typeof request.recipient === "string" && request.recipient
@@ -93,6 +104,73 @@ function safeRequestForLedger(
   return safe;
 }
 
+/**
+ * The request with what the policy's `tools:` mapping reads from the call's
+ * arguments. A mapped field replaces whatever the caller (a pricer, say)
+ * supplied, even when the argument is unreadable — the policy is the authority
+ * on where a tool's amount lives. Fields the mapping does not name are kept.
+ *
+ * Then, when the policy names a currency and the request carries an amount
+ * without one, the amount is stamped as the policy's, so the ledger and every
+ * view show it in the right currency.
+ */
+function withPolicyDetails(
+  request: AuthorizeRequest,
+  policy: Policy,
+  args: Readonly<Record<string, unknown>> | undefined,
+): AuthorizeRequest {
+  let mapped: AuthorizeRequest = request;
+
+  const mapping = args !== undefined ? findToolMapping(policy, request.resource) : undefined;
+  if (mapping !== undefined && args !== undefined) {
+    const reading = readToolArguments(mapping, args);
+    const {
+      amount: _amount,
+      currency: _currency,
+      recipient: _recipient,
+      ...rest
+    } = request;
+    const context: Record<string, unknown> = { ...(request.context ?? {}) };
+    if (mapping.amount !== undefined) {
+      delete context["amountSource"];
+      if (reading.amount !== undefined) context["amountSource"] = `argument:${mapping.amount}`;
+    }
+    if (Object.keys(reading.display).length > 0) context["display"] = reading.display;
+
+    mapped = {
+      ...rest,
+      ...(mapping.amount !== undefined
+        ? reading.amount !== undefined
+          ? { amount: reading.amount }
+          : {}
+        : request.amount !== undefined
+          ? { amount: request.amount }
+          : {}),
+      ...(mapping.currency !== undefined || mapping.currencyFrom !== undefined
+        ? reading.currency !== undefined
+          ? { currency: reading.currency }
+          : {}
+        : request.currency !== undefined
+          ? { currency: request.currency }
+          : {}),
+      ...(mapping.recipient !== undefined
+        ? reading.recipient !== undefined
+          ? { recipient: reading.recipient }
+          : {}
+        : request.recipient !== undefined
+          ? { recipient: request.recipient }
+          : {}),
+      ...(Object.keys(context).length > 0 ? { context } : {}),
+    };
+  }
+
+  if (policy.currency !== undefined && mapped.amount !== undefined && mapped.currency === undefined) {
+    mapped = { ...mapped, currency: policyCurrency(policy) };
+  }
+
+  return mapped;
+}
+
 async function loadPolicy(policyPath: string): Promise<PolicyLoadResult> {
   try {
     const raw = await readFile(policyPath, "utf8");
@@ -123,6 +201,14 @@ export async function authorize(
 
     /** Receipt lifetime in seconds. Defaults to 300. */
     readonly receiptTtlSeconds?: number;
+
+    /**
+     * The raw arguments of the call being authorized — an MCP tool call, say.
+     * When the policy's `tools:` section maps this resource, amount, currency
+     * and recipient are read from here. Values are not recorded, except those
+     * the mapping lists under `show`.
+     */
+    readonly arguments?: Readonly<Record<string, unknown>>;
   },
 ): Promise<AuthorizeResponse> {
   const id = decisionId();
@@ -166,9 +252,59 @@ export async function authorize(
     return response;
   }
 
+  const detailed = withPolicyDetails(request, loadedPolicy, options.arguments);
+  if (detailed !== request) {
+    // What the mapping read is new input, and is held to the same rules as a
+    // caller's own fields (a 300-character "recipient", say).
+    const mappedInvalid = validateAuthorizeRequest(detailed);
+    const mappedForLedger = safeRequestForLedger(detailed, false);
+    if (mappedInvalid.length > 0) {
+      const response: AuthorizeResponse = {
+        approved: false,
+        status: "denied",
+        reasons: mappedInvalid,
+        explanation: buildExplanation("denied", mappedInvalid, id),
+        decisionId: id,
+        timestamp,
+      };
+      await appendDecision(
+        { decisionId: id, timestamp, request: mappedForLedger, response },
+        options.ledgerPath,
+      );
+      return response;
+    }
+    return decide(id, timestamp, mappedForLedger, loadedPolicy, options);
+  }
+
+  return decide(id, timestamp, requestForLedger, loadedPolicy, options);
+}
+
+async function decide(
+  id: string,
+  timestamp: string,
+  requestForLedger: AuthorizeRequest,
+  loadedPolicy: Policy,
+  options: {
+    readonly ledgerPath: string;
+    readonly receiptSecret?: string;
+    readonly receiptTtlSeconds?: number;
+  },
+): Promise<AuthorizeResponse> {
   return withLedgerLock(options.ledgerPath, async () => {
-    const snapshot = await getLedgerSnapshot(options.ledgerPath);
-    const evaluated = evaluatePolicy(requestForLedger, loadedPolicy, snapshot);
+    const snapshot = await getLedgerSnapshot(options.ledgerPath, {
+      currency: policyCurrency(loadedPolicy),
+    });
+    const now = new Date(timestamp);
+    // A human "no" is checked before any grant. The ledger already resolves a
+    // request that was both approved and denied to whichever came last, so the
+    // two never both apply.
+    const evaluated = applyDenial(
+      evaluatePolicy(requestForLedger, loadedPolicy, snapshot),
+      requestForLedger,
+      loadedPolicy,
+      snapshot,
+      now,
+    );
 
     // Composed after the evaluator, never inside it: a grant lifts
     // pending_approval and must never lift a denial, least of all one caused by
@@ -178,7 +314,7 @@ export async function authorize(
       requestForLedger,
       loadedPolicy,
       snapshot,
-      new Date(timestamp),
+      now,
     );
 
     // evaluatePolicy already held anything it approved to the budgets; a
@@ -202,6 +338,9 @@ export async function authorize(
               : {}),
             ...(requestForLedger.recipient !== undefined
               ? { recipient: requestForLedger.recipient }
+              : {}),
+            ...(requestForLedger.currency !== undefined
+              ? { currency: requestForLedger.currency }
               : {}),
             secret: options.receiptSecret,
             ...(options.receiptTtlSeconds !== undefined

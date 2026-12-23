@@ -8,3 +8,12 @@ export function normalizeRecipient(recipient: string): string {
   const trimmed = recipient.trim();
   return /^0x[0-9a-fA-F]{40}$/.test(trimmed) ? trimmed.toLowerCase() : trimmed;
 }
+
+/**
+ * Key of a per-recipient spend total in `LedgerSnapshot.recipientTotals`.
+ * JSON rather than a separator: actor, resource and recipient are free text,
+ * and "a|b" + "c" must not collide with "a" + "b|c".
+ */
+export function recipientTotalKey(actor: string, resource: string, recipient: string): string {
+  return JSON.stringify([actor, resource, normalizeRecipient(recipient)]);
+}

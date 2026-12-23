@@ -3,11 +3,13 @@ import type {
   AuthorizationStatus,
   AuthorizeRequest,
   BudgetScope,
+  DailyLimitScope,
   ExecutionRail,
   Policy,
   PolicyBudget,
   PolicyRule,
   ReasonItem,
+  ToolMapping,
 } from "./types.js";
 import { ShotokuError } from "./errors.js";
 
@@ -50,6 +52,9 @@ const POLICY_FIELDS = {
   budgets: true,
   defaultVerdict: true,
   grantTtlSeconds: true,
+  currency: true,
+  tools: true,
+  denialTtlSeconds: true,
 } as const satisfies Record<keyof Policy, true>;
 
 const RULE_FIELDS = {
@@ -62,7 +67,22 @@ const RULE_FIELDS = {
   maxAmount: true,
   maxDailyAmount: true,
   overLimit: true,
+  dailyLimitPer: true,
 } as const satisfies Record<keyof PolicyRule, true>;
+
+const TOOL_FIELDS = {
+  resource: true,
+  amount: true,
+  currency: true,
+  currencyFrom: true,
+  recipient: true,
+  show: true,
+} as const satisfies Record<keyof ToolMapping, true>;
+
+const VALID_DAILY_LIMIT_SCOPES = [
+  "resource",
+  "recipient",
+] as const satisfies readonly DailyLimitScope[];
 
 const BUDGET_FIELDS = {
   actor: true,
@@ -73,6 +93,20 @@ const BUDGET_FIELDS = {
 const POLICY_KEYS: ReadonlySet<string> = new Set(Object.keys(POLICY_FIELDS));
 const RULE_KEYS: ReadonlySet<string> = new Set(Object.keys(RULE_FIELDS));
 const BUDGET_KEYS: ReadonlySet<string> = new Set(Object.keys(BUDGET_FIELDS));
+const TOOL_KEYS: ReadonlySet<string> = new Set(Object.keys(TOOL_FIELDS));
+
+const CURRENCY_CODE = /^[A-Za-z]{3}$/;
+
+/** An ISO 4217-shaped code, upper-cased. Whether the code exists is not checked. */
+function validateCurrency(value: unknown, label: string): string {
+  if (typeof value !== "string" || !CURRENCY_CODE.test(value)) {
+    throw new ShotokuError(
+      "policy_invalid",
+      `${label} must be a three-letter ISO code such as EUR or USD`,
+    );
+  }
+  return value.toUpperCase();
+}
 
 const MAX_ID_LENGTH = 256;
 const MAX_RESOURCE_LENGTH = 512;
@@ -235,6 +269,15 @@ export function validateAuthorizeRequest(
     }
   }
 
+  if (request.currency !== undefined) {
+    if (typeof request.currency !== "string" || !CURRENCY_CODE.test(request.currency)) {
+      reasons.push({
+        type: "blocked",
+        text: "currency must be a three-letter ISO code such as EUR or USD",
+      });
+    }
+  }
+
   if (request.context !== undefined) {
     const contextError = validateContext(request.context);
     if (contextError) reasons.push({ type: "blocked", text: contextError });
@@ -370,6 +413,23 @@ function validateRule(value: unknown, index: number): PolicyRule {
     Object.assign(rule, { maxDailyAmount: value["maxDailyAmount"] });
   }
 
+  if (value["dailyLimitPer"] !== undefined) {
+    const scope = value["dailyLimitPer"];
+    if (!VALID_DAILY_LIMIT_SCOPES.includes(scope as DailyLimitScope)) {
+      throw new ShotokuError(
+        "policy_invalid",
+        `rules[${index}].dailyLimitPer must be ${VALID_DAILY_LIMIT_SCOPES.join(" or ")}`,
+      );
+    }
+    if (rule.maxDailyAmount === undefined) {
+      throw new ShotokuError(
+        "policy_invalid",
+        `rules[${index}].dailyLimitPer needs maxDailyAmount to apply to`,
+      );
+    }
+    Object.assign(rule, { dailyLimitPer: scope });
+  }
+
   if (value["overLimit"] !== undefined) {
     // Each misuse is rejected rather than ignored, like a misspelled field: an
     // overLimit that can never apply means the author expected something else.
@@ -441,6 +501,62 @@ function validateBudget(value: unknown, index: number): PolicyBudget {
   return budget;
 }
 
+function validateArgumentPath(value: unknown, label: string): string {
+  if (typeof value !== "string" || !value.trim() || value.length > MAX_ID_LENGTH) {
+    throw new ShotokuError(
+      "policy_invalid",
+      `${label} must be an argument name (dotted paths allowed, e.g. payment.value)`,
+    );
+  }
+  return value.trim();
+}
+
+function validateToolMapping(value: unknown, index: number): ToolMapping {
+  const label = `tools[${index}]`;
+  if (!isRecord(value)) {
+    throw new ShotokuError("policy_invalid", `${label} must be an object`);
+  }
+
+  const unknownKeyError = hasOnlyKnownKeys(value, TOOL_KEYS, label);
+  if (unknownKeyError) throw new ShotokuError("policy_invalid", unknownKeyError);
+
+  const resource = value["resource"];
+  if (typeof resource !== "string" || !resource.trim()) {
+    throw new ShotokuError("policy_invalid", `${label}.resource must be a non-empty string`);
+  }
+
+  if (value["currency"] !== undefined && value["currencyFrom"] !== undefined) {
+    throw new ShotokuError(
+      "policy_invalid",
+      `${label} cannot set both currency and currencyFrom`,
+    );
+  }
+
+  const mapping: ToolMapping = { resource };
+
+  for (const key of ["amount", "currencyFrom", "recipient"] as const) {
+    if (value[key] !== undefined) {
+      Object.assign(mapping, { [key]: validateArgumentPath(value[key], `${label}.${key}`) });
+    }
+  }
+
+  if (value["currency"] !== undefined) {
+    Object.assign(mapping, { currency: validateCurrency(value["currency"], `${label}.currency`) });
+  }
+
+  if (value["show"] !== undefined) {
+    const show = value["show"];
+    if (!Array.isArray(show) || show.length === 0) {
+      throw new ShotokuError("policy_invalid", `${label}.show must be a non-empty list`);
+    }
+    Object.assign(mapping, {
+      show: show.map((item, i) => validateArgumentPath(item, `${label}.show[${i}]`)),
+    });
+  }
+
+  return mapping;
+}
+
 export function validatePolicy(value: unknown): Policy {
   if (!isRecord(value)) {
     throw new ShotokuError("policy_invalid", "Policy file must contain an object");
@@ -474,6 +590,28 @@ export function validatePolicy(value: unknown): Policy {
     );
     if (error) throw new ShotokuError("policy_invalid", error);
     Object.assign(policy, { grantTtlSeconds: value["grantTtlSeconds"] });
+  }
+
+  if (value["denialTtlSeconds"] !== undefined) {
+    const error = validateNonNegativeNumber(
+      value["denialTtlSeconds"],
+      "denialTtlSeconds",
+    );
+    if (error) throw new ShotokuError("policy_invalid", error);
+    Object.assign(policy, { denialTtlSeconds: value["denialTtlSeconds"] });
+  }
+
+  if (value["currency"] !== undefined) {
+    Object.assign(policy, { currency: validateCurrency(value["currency"], "currency") });
+  }
+
+  if (value["tools"] !== undefined) {
+    if (!Array.isArray(value["tools"])) {
+      throw new ShotokuError("policy_invalid", "tools must be a list");
+    }
+    Object.assign(policy, {
+      tools: value["tools"].map((mapping, index) => validateToolMapping(mapping, index)),
+    });
   }
 
   if (value["defaultVerdict"] !== undefined) {

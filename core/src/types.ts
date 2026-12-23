@@ -25,6 +25,12 @@ export interface AuthorizeRequest {
   readonly amount?: number;
 
   /**
+   * ISO 4217 code of `amount`, e.g. "EUR". Absent means the policy's currency.
+   * An amount in another currency is never compared to the policy's limits.
+   */
+  readonly currency?: string;
+
+  /**
    * Who receives the money — an x402 `payTo` address, for example. Rules with
    * `recipients` match only when this is one of them, and a human approval is
    * bound to it, so approving a payment to one address does not approve the
@@ -97,6 +103,8 @@ export interface ReceiptPayload {
   readonly amount?: number;
   /** Present when the decision named a recipient; a payment proxy should check it. */
   readonly recipient?: string;
+  /** ISO 4217 code of `amount`, when the decision named one. */
+  readonly currency?: string;
   /** Expiry, in seconds since the Unix epoch. */
   readonly exp: number;
 }
@@ -223,6 +231,45 @@ export interface PolicyRule {
    * `budgets` are not affected: over a budget is always a denial.
    */
   readonly overLimit?: OverLimitVerdict;
+
+  /**
+   * What `maxDailyAmount` is counted per. `resource` (the default): per actor
+   * and resource. `recipient`: per actor, resource and recipient, so each
+   * counterparty has its own ceiling. A request with no recipient cannot be
+   * checked against a per-recipient limit and is held for a human.
+   */
+  readonly dailyLimitPer?: DailyLimitScope;
+}
+
+export type DailyLimitScope = "resource" | "recipient";
+
+/**
+ * Where to read a tool call's money details in its arguments. Used by callers
+ * that pass raw arguments to `authorize()` — the MCP wrapper, for example —
+ * so a policy can price a custom tool without code.
+ */
+export interface ToolMapping {
+  /** Resource pattern this mapping applies to (`*` wildcard). First match wins. */
+  readonly resource: string;
+
+  /** Argument holding the amount. Dotted paths reach nested values ("payment.value"). */
+  readonly amount?: string;
+
+  /** Fixed ISO 4217 currency of the amount, e.g. "EUR". */
+  readonly currency?: string;
+
+  /** Argument holding the currency code. Mutually exclusive with `currency`. */
+  readonly currencyFrom?: string;
+
+  /** Argument holding the counterparty, matched by rule `recipients`. */
+  readonly recipient?: string;
+
+  /**
+   * Arguments whose values are shown to the human asked to approve, and so
+   * recorded in the ledger. Only these: argument values stay out by default
+   * because they routinely carry secrets.
+   */
+  readonly show?: readonly string[];
 }
 
 export type OverLimitVerdict = "denied" | "pending_approval";
@@ -272,6 +319,23 @@ export interface Policy {
    * would make long-pending approvals expire the moment they are granted.
    */
   readonly grantTtlSeconds?: number;
+
+  /**
+   * ISO 4217 code every amount in this policy is in. Defaults to "USD". Shown
+   * in reasons and approval requests; amounts in another currency are never
+   * converted, only treated as unknown.
+   */
+  readonly currency?: string;
+
+  /** Where to read amount, currency and counterparty in tool arguments. */
+  readonly tools?: readonly ToolMapping[];
+
+  /**
+   * How long a human denial stays final, in seconds. Defaults to 86400 (24 h).
+   * While it holds, the same request is denied outright instead of asking the
+   * human again. 0 turns this off.
+   */
+  readonly denialTtlSeconds?: number;
 }
 
 /** Pre-computed daily totals passed into the policy evaluator. Key format: "${actor}|${resource}". */
@@ -293,6 +357,25 @@ export interface LedgerSnapshot {
    * in tests and in embedding code — keep compiling.
    */
   readonly openGrants?: readonly OpenGrant[];
+
+  /**
+   * Approved spend per actor, resource and recipient, in micro-units, keyed by
+   * `recipientTotalKey()`. Needed by `dailyLimitPer: recipient`; when absent,
+   * such a request is held for a human rather than checked against nothing.
+   */
+  readonly recipientTotals?: Readonly<Record<string, number>>;
+
+  /** Human denials not superseded by a later approval of the same request. */
+  readonly openDenials?: readonly OpenDenial[];
+}
+
+/** A human denial, which refuses identical requests for `denialTtlSeconds`. */
+export interface OpenDenial {
+  readonly approvalId: string;
+  readonly decisionId: string;
+  readonly deniedAt: string;
+  /** Signature of the request that was denied. See `grantSignature`. */
+  readonly signature: string;
 }
 
 export interface LedgerIntegrityReport {

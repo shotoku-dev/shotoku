@@ -18,3 +18,23 @@ export function toMicros(dollars: number): number {
 export function fromMicros(micros: number): number {
   return micros / MICROS_PER_DOLLAR;
 }
+
+/** The currency a policy's amounts are in when it does not say. */
+export const DEFAULT_CURRENCY = "USD";
+
+const SYMBOLS: Readonly<Record<string, string>> = {
+  USD: "$",
+  EUR: "€",
+  GBP: "£",
+};
+
+/**
+ * An amount for display: "$480", "€2500", "£12.5", or "100 CHF" for codes with
+ * no symbol here. No currency means dollars, which is what every amount meant
+ * before policies could name one.
+ */
+export function formatMoney(amount: number, currency?: string): string {
+  const code = (currency ?? DEFAULT_CURRENCY).toUpperCase();
+  const symbol = SYMBOLS[code];
+  return symbol !== undefined ? `${symbol}${amount}` : `${amount} ${code}`;
+}

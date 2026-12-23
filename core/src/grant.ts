@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { toMicros } from "./money.js";
 import { canonicalJson } from "./integrity.js";
-import type { AuthorizeRequest, OpenGrant, Policy } from "./types.js";
+import type { AuthorizeRequest, OpenDenial, OpenGrant, Policy } from "./types.js";
 import { normalizeRecipient } from "./recipient.js";
 
 /**
@@ -41,8 +41,8 @@ export function grantTtlSeconds(policy: Policy): number {
  * approved amount" would be a budget bypass, and would teach an agent to shave
  * the number until something clears.
  *
- * `recipient` is included only when present, so signatures of requests that
- * never carried one are unchanged by its introduction.
+ * `recipient` and `currency` are included only when present, so signatures of
+ * requests that never carried one are unchanged by their introduction.
  */
 export function grantSignature(request: AuthorizeRequest): string {
   const parts = {
@@ -55,6 +55,7 @@ export function grantSignature(request: AuthorizeRequest): string {
     ...(request.recipient !== undefined
       ? { recipient: normalizeRecipient(request.recipient) }
       : {}),
+    ...(request.currency !== undefined ? { currency: request.currency.toUpperCase() } : {}),
   };
 
   return createHash("sha256").update(canonicalJson(parts)).digest("hex");
@@ -95,4 +96,36 @@ export function findRedeemableGrant(
         grant.signature === signature && !isGrantExpired(grant, ttlSeconds, now),
     )
     .sort((a, b) => a.approvedAt.localeCompare(b.approvedAt))[0];
+}
+
+/**
+ * Twenty-four hours. A human who said no to a request should not be asked the
+ * same question again by an agent that simply retries.
+ */
+export const DEFAULT_DENIAL_TTL_SECONDS = 86_400;
+
+export function denialTtlSeconds(policy: Policy): number {
+  const configured = policy.denialTtlSeconds;
+  return configured !== undefined && Number.isFinite(configured) && configured >= 0
+    ? configured
+    : DEFAULT_DENIAL_TTL_SECONDS;
+}
+
+/** The most recent unexpired denial of exactly this request, if any. */
+export function findActiveDenial(
+  request: AuthorizeRequest,
+  denials: readonly OpenDenial[],
+  ttlSeconds: number,
+  now: Date,
+): OpenDenial | undefined {
+  if (ttlSeconds === 0) return undefined;
+  const signature = grantSignature(request);
+
+  return denials
+    .filter((denial) => {
+      if (denial.signature !== signature) return false;
+      const deniedAt = new Date(denial.deniedAt).getTime();
+      return !Number.isNaN(deniedAt) && now.getTime() - deniedAt <= ttlSeconds * 1_000;
+    })
+    .sort((a, b) => b.deniedAt.localeCompare(a.deniedAt))[0];
 }
