@@ -56,7 +56,7 @@ Your phone gets "Shotoku is watching." Leave it running while your agent works. 
 - **A no stays a no.** Deny a request and the agent's identical retry is denied for 24 hours without a new message ([`denialTtlSeconds`](policies.md#when-a-human-says-no)).
 - **Only new decisions.** Decisions already pending when it starts are not sent; `shotoku status` lists them.
 - **Only your taps count.** Telegram says who pressed a button, and a bot cannot fake a press from someone else's account. Presses from anyone but `SHOTOKU_TELEGRAM_CHAT_ID` are refused and logged; messages from strangers get no reply.
-- **The channel is recorded.** The approval in the ledger carries `"via": "telegram:<your user ID>"`, so the audit trail shows the answer came from your phone, not the terminal.
+- **The channel is recorded.** The approval in the ledger carries `"via": "telegram:<your user ID>"`, so the audit trail shows the answer came from your phone. Answers typed on the machine are recorded as `cli:<OS user>@<host>` or `tui:<OS user>@<host>`. A channel is not a person: anything running as your OS user gets the same `cli:` value.
 - **Answered elsewhere.** If you approve in the terminal or the TUI instead, the Telegram message updates and loses its buttons. A tap on a decision that was already answered changes nothing and tells you so.
 - **One per bot.** Telegram delivers a bot's updates to a single reader. A second `shotoku telegram` on the same bot stops with an explanation.
 

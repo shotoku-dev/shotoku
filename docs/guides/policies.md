@@ -80,7 +80,7 @@ Because the first match wins, **put your most specific rules first and your catc
 | `verdict` | yes | What to decide when the rule matches: `approved`, `denied`, or `pending_approval`. |
 | `maxAmount` | no | Per-transaction cap. A matching request above this amount is **denied**, even if `verdict` is `approved`. |
 | `maxDailyAmount` | no | Rolling 24-hour spend cap for this resource. If today's approved spend plus this request would exceed it, the request is **denied**. |
-| `overLimit` | no | What a request over `maxAmount` or `maxDailyAmount` gets: `denied` (the default) or `pending_approval`, which asks a human instead. Only on a rule with `verdict: approved` and at least one limit. It applies to both limits at once. |
+| `overLimit` | no | What a request over `maxAmount` or `maxDailyAmount` gets: `denied` (the default) or `pending_approval`, which asks a human instead. Only on a rule with `verdict: approved` and at least one limit. A string applies to both limits; to set each one, use `overLimit: { maxAmount: pending_approval, maxDailyAmount: denied }`. A limit the object does not name is denied. |
 | `dailyLimitPer` | no | What `maxDailyAmount` is counted per. `resource` (the default): per actor and resource. `recipient`: per actor, resource **and counterparty**, so each vendor has its own ceiling. A request with no recipient cannot be checked against it and is held for a human. Needs `maxDailyAmount`. |
 
 A few things worth knowing:
@@ -254,7 +254,7 @@ Any single purchase up to $5 goes through, but all agents together never spend m
 
 ### Cap each vendor, ask above a threshold
 
-The accounts-payable case: invoices up to €2000 go through, larger ones need a human, and no vendor receives more than €5000 in 24 hours without one. The full file is [examples/demo-bank/policy.yaml](../../examples/demo-bank/policy.yaml).
+The accounts-payable case: invoices up to €2000 go through, larger ones need a human, and no vendor receives more than €5000 in 24 hours, approval or not. The full file is [examples/demo-bank/policy.yaml](../../examples/demo-bank/policy.yaml).
 
 ```yaml
 currency: EUR
@@ -273,13 +273,15 @@ rules:
     maxAmount: 2000
     maxDailyAmount: 5000
     dailyLimitPer: recipient
-    overLimit: pending_approval
+    overLimit:
+      maxAmount: pending_approval   # a large invoice: ask
+      maxDailyAmount: denied        # past €5000 to one vendor today: no
   - resource: demo-bank__update_vendor_iban
     verdict: pending_approval
 defaultVerdict: denied
 ```
 
-A different ceiling for one vendor is a rule with `recipients: [V-042]` placed above the general one.
+`overLimit: pending_approval` instead would send the daily cap to a human too. A different ceiling for one vendor is a rule with `recipients: [V-042]` placed above the general one.
 
 ### Default deny
 

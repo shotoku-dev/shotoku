@@ -340,6 +340,23 @@ defaultVerdict: pending_approval
 
 A $89 refund passes. A refund with no amount on a $480 capture is denied: the lookup prices it at $480. Add `overLimit: pending_approval` to the refund rule and it is held for a human instead. After `shotoku approve`, the agent's identical retry goes through.
 
+### Receipts for the upstream server
+
+With `SHOTOKU_RECEIPT_SECRET` set, every approved wrapped call carries a signed receipt, and Shotoku forwards it to the upstream server in the MCP request's `_meta`, without touching the tool's arguments:
+
+```json
+{
+  "name": "pay_invoice",
+  "arguments": { "vendor_id": "V-042", "invoice_id": "INV-1", "amount_eur": 1800 },
+  "_meta": {
+    "dev.shotoku/decision": "dec_183d79657560",
+    "dev.shotoku/receipt": "rcpt.…"
+  }
+}
+```
+
+An upstream you control (your own `demo-bank`, say) can check it with `verifyReceipt()` from `@shotoku/core` and the same secret before moving money: resource, amount, currency, counterparty and expiry are all in it. A call that did not come through Shotoku has no valid receipt. Without the secret, nothing is sent and upstreams see exactly what they saw before.
+
 ### What the agent sees when it is blocked
 
 ```
@@ -427,7 +444,9 @@ That last line is the design, not a bug. Approving an action is not approving it
 | `SHOTOKU_CONFIG` | `shotoku.config.json` | Path to the Shotoku config file |
 | `SHOTOKU_POLICY` | from the home | Path to your policy file |
 | `SHOTOKU_LEDGER` | from the home | Path to the local decision ledger |
-| `SHOTOKU_RECEIPT_SECRET` | unset | When set, approved decisions carry a signed receipt |
+| `SHOTOKU_RECEIPT_SECRET` | unset | When set, approved decisions carry a signed receipt, and approved wrapped calls forward it to the upstream server |
+
+An answer given through those tools is recorded with `"via": "mcp:<actor>"`, so the audit trail shows the agent answered, not a person.
 
 **`SHOTOKU_MCP_ALLOW_APPROVALS=1` disables the product's core separation.** It hands the agent the tools to approve and deny its own pending decisions. There is no scenario in normal use where you want this; it exists for a human driving the server directly.
 

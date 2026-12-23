@@ -17,13 +17,15 @@ tools:
 
 rules:
   # Up to €2000 per invoice on its own; above, a human decides.
-  # At most €5000 per vendor per 24 h; above, a human decides.
+  # At most €5000 per vendor per 24 h; above, refused even with approval.
   - resource: demo-bank__pay_invoice
     verdict: approved
     maxAmount: 2000
     maxDailyAmount: 5000
     dailyLimitPer: recipient
-    overLimit: pending_approval
+    overLimit:
+      maxAmount: pending_approval
+      maxDailyAmount: denied
 
   # Changing where money goes always needs a human.
   - resource: demo-bank__update_vendor_iban

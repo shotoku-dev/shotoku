@@ -137,7 +137,11 @@ The lock is re-entrant within an async call chain (`AsyncLocalStorage`), so `aut
 }
 ```
 
-`hashLedgerRecord(previousHash, recordBody)` computes `sha256(canonicalJson({ previousHash, record: body }))`. The genesis hash is `sha256:000...000` (64 zeros). Old records without an `integrity` block are treated as legacy — they validate as a structural pass but are flagged in the integrity report.
+`hashLedgerRecord(previousHash, recordBody)` computes `sha256(canonicalJson({ previousHash, record: body }))`. The genesis hash is `sha256:000...000` (64 zeros). Old records without an `integrity` block are treated as legacy — they validate as a structural pass but are flagged in the integrity report. Legacy is only allowed as a prefix: a record without `integrity` after the first chained one is a stripped record, and reading throws.
+
+**Anchor:** the chain proves no committed line was edited, not that none is missing at the end. After every append, the writer moves `decisions.jsonl.anchor` (`anchor.ts`) to the new head: `{ version, sequence, hash, updatedAt, signature? }`, written to a temp file and renamed so a reader never sees half of one. Every reader reads the anchor *before* the ledger and checks the ledger reaches it: the record at `sequence` exists, is chained, and has `hash`. Writers append first and move the anchor second, so the anchor a reader sees never claims more than the file holds; a failed rename leaves it one record behind, which is accepted. With `SHOTOKU_SNAPSHOT_SECRET` set the anchor is HMAC-signed, and a reader with the secret refuses an unsigned or mis-signed one. No anchor (ledgers not written since anchors existed) means no check; `shotoku history` says so. Anyone who can write both files and knows the secret can still rewrite both: only an anchor off the machine, a signed snapshot kept elsewhere, settles that.
+
+On Windows, creating the `.lock` file can fail with `EPERM` or `EACCES` while the previous holder's deletion is pending; `isLockContention()` treats those as contention and retries, like `EEXIST`.
 
 **Snapshot:** `getLedgerSnapshot` reads the ledger once and produces the 24-hour spend totals — by key `"${actor}|${resource}"` for rule limits and by actor alone (`actorTotals`, a prototype-less object) for budgets — and the list of open grants. A grant is open while an approved decision has an approval record and no later decision references it — derived by set difference, like `getPendingApprovals`, so recording a grant on the redeeming decision is also what spends it.
 
@@ -494,4 +498,4 @@ Paths are resolved relative to the config file's directory. Absolute paths are a
 
 **Amount arithmetic is floating-point.** Daily totals are accumulated as JavaScript `number`. This is safe for the typical ranges (USD cents to hundreds of dollars) but is not suitable for high-precision financial accounting. The x402 module converts atomic units to floats using string arithmetic to avoid intermediate precision loss.
 
-**Legacy records.** Records written before the hash-chain was introduced have no `integrity` block. They are accepted during ledger reads and flagged as `legacyRecordCount` in the integrity report. The hash chain treats the body hash of a legacy record as its effective hash for the chain computation, preserving forward integrity from the first signed record onward.
+**Legacy records.** Records written before the hash-chain was introduced have no `integrity` block. They are accepted during ledger reads, as a prefix only, and flagged as `legacyRecordCount` in the integrity report. The hash chain treats the body hash of a legacy record as its effective hash for the chain computation, preserving forward integrity from the first signed record onward.

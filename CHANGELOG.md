@@ -32,6 +32,22 @@ Gaps found by running an accounts-payable agent against a custom MCP server
   and the dashboard show the counterparty and the `show` arguments, and every
   amount in its own currency. Shown values are flattened to one line so a tool
   argument cannot forge extra lines. (cli)
+- **`overLimit` per limit**: `overLimit: { maxAmount: pending_approval,
+  maxDailyAmount: denied }` asks a human over the per-transaction limit and
+  denies outright past the daily one. The string form still applies to both.
+  (core)
+- **Signed receipts for wrapped calls.** With `SHOTOKU_RECEIPT_SECRET` set,
+  an approved wrapped call carries a receipt, forwarded to the upstream server
+  in the MCP request `_meta` (`dev.shotoku/receipt`, `dev.shotoku/decision`).
+  (mcp)
+- **Every approval records its channel**: `cli:<user>@<host>`,
+  `tui:<user>@<host>`, and `mcp:<actor>` for the MCP approval tools, next to
+  the existing `telegram:<id>` and `dashboard`. (cli, mcp)
+- **Ledger anchor.** Each append moves `decisions.jsonl.anchor` to the head of
+  the chain (HMAC-signed with `SHOTOKU_SNAPSHOT_SECRET` when set). Every reader
+  checks the ledger still reaches it, so deleting the final records is
+  detected and fails closed, like an edited record. `shotoku history` warns
+  when a chained ledger has no anchor. (core, cli)
 
 ### Changed
 
@@ -41,8 +57,19 @@ Gaps found by running an accounts-payable agent against a custom MCP server
   last human answer for a request wins: a denial withdraws an earlier unused
   approval of the same request, and an approval lifts an earlier denial.
   (core)
+- **A record without integrity data after the chain has started is tampering**,
+  not a legacy record: stripping the `integrity` fields is now detected.
+  Legacy records are still accepted before the first chained one. (core)
+- With `SHOTOKU_SNAPSHOT_SECRET` set, a ledger whose anchor is unsigned is
+  refused: set the secret for every process that writes the ledger. (core)
 - Amounts are no longer shown with a fixed `$` sign. Policies without
   `currency` still read exactly as before. (core, cli)
+
+### Fixed
+
+- The ledger lock no longer fails at random on Windows. A lockfile its holder
+  has just deleted stays delete-pending, and creating it again fails with
+  `EPERM` or `EACCES` instead of `EEXIST`; that was treated as fatal. (core)
 
 ### Compatibility
 
@@ -50,6 +77,12 @@ Existing policy files load and decide as before, with one intended
 difference: retrying a request a human denied in the last 24 hours now gets a
 denial instead of a new approval request. Add `denialTtlSeconds: 0` to keep
 the old behaviour.
+
+Existing ledgers read as before and get an anchor on their next write. Once a
+ledger has one, deleting or replacing the ledger file means deleting the
+anchor too; the error says so. If `SHOTOKU_SNAPSHOT_SECRET` is set in some
+processes and not others (the CLI but not the MCP server, say), reads fail
+until it is set in all of them.
 
 ### Internal
 
