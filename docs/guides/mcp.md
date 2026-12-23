@@ -278,7 +278,23 @@ Wrapped calls are recorded as `action: mcp_tool` on the `mcp` rail, so `actions`
 
 ### Putting a price on wrapped tools
 
-A wrapped call has no amount, so `maxAmount` and `maxDailyAmount` cannot be checked against it, and a rule with either holds every call for approval. To spend-limit a server's tools, name a pricer on its upstream entry:
+A wrapped call has no amount of its own, so `maxAmount` and `maxDailyAmount` cannot be checked against it, and a rule with either holds every call for approval. There are two ways to give it one.
+
+**From the arguments, in the policy.** For any server, including your own, say in `policy.yaml` which argument holds the amount, the currency and the counterparty:
+
+```yaml
+currency: EUR
+tools:
+  - resource: demo-bank__pay_invoice
+    amount: amount_eur
+    currency: EUR
+    recipient: vendor_id
+    show: [invoice_id]
+```
+
+See [Reading amounts from tool arguments](policies.md#reading-amounts-from-tool-arguments). Where a mapping exists it takes precedence over a pricer.
+
+**With a pricer, for servers whose amount is not in the arguments.** Name it on the upstream entry:
 
 ```json
 {
@@ -345,7 +361,7 @@ The decision records the server, the tool, and the **names** of the arguments â€
 
 The values are still bound to the approval, through a digest. That is what stops an approval for one file from being redeemed against another.
 
-One exception: a priced call records where its amount came from (`amountSource`), and for PayPal that names the capture or dispute the amount was looked up from, e.g. `full refund of capture 2PY84818WJ8069634`. Those IDs identify a payment; they are not credentials.
+Two exceptions. The values of arguments a policy lists under `show` are recorded, because a human must see them to approve (the new IBAN of a vendor, say). And a priced call records where its amount came from (`amountSource`), and for PayPal that names the capture or dispute the amount was looked up from, e.g. `full refund of capture 2PY84818WJ8069634`. Those IDs identify a payment; they are not credentials.
 
 ---
 

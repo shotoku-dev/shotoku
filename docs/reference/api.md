@@ -83,6 +83,7 @@ interface AuthorizeRequest {
   readonly resource: string;
   readonly rail?: ExecutionRail;
   readonly amount?: number;
+  readonly currency?: string;
   readonly recipient?: string;
   readonly context?: Record<string, unknown>;
 }
@@ -94,7 +95,8 @@ interface AuthorizeRequest {
 | `action` | The category of action being requested — see `AgentAction` below |
 | `resource` | What the agent is acting on — a domain, API endpoint, or service name |
 | `rail` | Optional: the execution channel being used (`"x402"`, `"mcp"`, `"api"`, etc.) |
-| `amount` | Optional: how much this action costs in USD, if it involves spending. Leave it out only when the action costs nothing: a matched rule with `maxAmount` or `maxDailyAmount` returns `pending_approval` for a request with no amount |
+| `amount` | Optional: how much this action costs, in the policy's currency (USD unless the policy sets `currency`), if it involves spending. Leave it out only when the action costs nothing: a matched rule with `maxAmount` or `maxDailyAmount` returns `pending_approval` for a request with no amount |
+| `currency` | Optional: ISO code of `amount`, e.g. `"EUR"`. Omit it and the amount is taken to be in the policy's currency. An amount in another currency is never converted: it is treated as unknown |
 | `recipient` | Optional: who receives the money (an x402 `payTo` address, for example). Matched by `recipients` rules, and a human approval is bound to it |
 | `context` | Optional: any extra details you want recorded alongside the decision |
 
@@ -226,6 +228,19 @@ interface Policy {
   readonly rules: readonly PolicyRule[];
   readonly budgets?: readonly PolicyBudget[];
   readonly defaultVerdict?: AuthorizationStatus;
+  readonly currency?: string;                // ISO code, default "USD"
+  readonly tools?: readonly ToolMapping[];   // read amounts from tool arguments
+  readonly grantTtlSeconds?: number;         // default 900
+  readonly denialTtlSeconds?: number;        // default 86400; 0 turns it off
+}
+
+interface ToolMapping {
+  readonly resource: string;                 // pattern, first match wins
+  readonly amount?: string;                  // argument path, e.g. "amount_eur"
+  readonly currency?: string;                // fixed ISO code…
+  readonly currencyFrom?: string;            // …or argument path
+  readonly recipient?: string;               // argument path
+  readonly show?: readonly string[];         // arguments shown to the approver
 }
 
 interface PolicyBudget {
@@ -234,6 +249,8 @@ interface PolicyBudget {
   readonly scope?: "per_actor" | "shared";   // default "per_actor"
 }
 ```
+
+`tools` is read only when the caller passes the call's raw arguments: `authorize(request, { ..., arguments })`. The MCP wrapper does. See [Reading amounts from tool arguments](../guides/policies.md#reading-amounts-from-tool-arguments) and [When a human says no](../guides/policies.md#when-a-human-says-no).
 
 `budgets` cap an agent's total spend across every resource; rule limits are per resource. Every matching budget applies, after the rules, and a human approval does not lift one. See [Agent budgets](policies.md#agent-budgets).
 
@@ -275,6 +292,7 @@ interface PolicyRule {
   readonly maxAmount?: number;
   readonly maxDailyAmount?: number;
   readonly overLimit?: "denied" | "pending_approval";
+  readonly dailyLimitPer?: "resource" | "recipient";
 }
 ```
 
@@ -288,6 +306,7 @@ interface PolicyRule {
 | `maxAmount` | Optional: maximum allowed spend per single transaction. Requests above this are denied even if the rule would otherwise approve them. |
 | `maxDailyAmount` | Optional: maximum allowed total spend for this resource in a rolling 24-hour window. Exceeding it denies the request. It is per resource — use `budgets` for a total. |
 | `overLimit` | Optional: `"denied"` (default) or `"pending_approval"`. What a request over `maxAmount` or `maxDailyAmount` gets. Requires `verdict: "approved"` and at least one limit. |
+| `dailyLimitPer` | Optional: `"resource"` (default) or `"recipient"`. With `"recipient"`, `maxDailyAmount` is counted per counterparty; a request with no recipient is held for a human. Requires `maxDailyAmount`. |
 
 Rules are strict on purpose. Unknown policy fields are rejected instead of ignored, because a typo in an authorization policy should not silently weaken the policy.
 

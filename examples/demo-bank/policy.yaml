@@ -1,0 +1,33 @@
+# Accounts-payable agent paying invoices through a custom MCP server, demo-bank,
+# wrapped by shotoku-mcp. Tools are exposed as demo-bank__<tool>.
+
+currency: EUR                 # every amount below is in euros
+denialTtlSeconds: 86400       # a human "no" stands for 24 h (the default)
+
+# Where Shotoku reads money details in each tool's arguments.
+tools:
+  - resource: demo-bank__pay_invoice
+    amount: amount_eur
+    currency: EUR
+    recipient: vendor_id
+    show: [invoice_id]        # shown to the approver, and recorded in the ledger
+  - resource: demo-bank__update_vendor_iban
+    recipient: vendor_id
+    show: [new_iban]
+
+rules:
+  # Up to €2000 per invoice on its own; above, a human decides.
+  # At most €5000 per vendor per 24 h; above, a human decides.
+  - resource: demo-bank__pay_invoice
+    verdict: approved
+    maxAmount: 2000
+    maxDailyAmount: 5000
+    dailyLimitPer: recipient
+    overLimit: pending_approval
+
+  # Changing where money goes always needs a human.
+  - resource: demo-bank__update_vendor_iban
+    verdict: pending_approval
+
+# Any other tool is refused.
+defaultVerdict: denied

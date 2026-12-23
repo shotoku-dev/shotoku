@@ -52,6 +52,8 @@ Your phone gets "Shotoku is watching." Leave it running while your agent works. 
 
 ## What it does
 
+- **What you are approving.** Each request shows the tool, the amount in its currency, the counterparty, and the arguments your policy lists under [`show`](policies.md#reading-amounts-from-tool-arguments), for example the new IBAN in a bank-details change.
+- **A no stays a no.** Deny a request and the agent's identical retry is denied for 24 hours without a new message ([`denialTtlSeconds`](policies.md#when-a-human-says-no)).
 - **Only new decisions.** Decisions already pending when it starts are not sent; `shotoku status` lists them.
 - **Only your taps count.** Telegram says who pressed a button, and a bot cannot fake a press from someone else's account. Presses from anyone but `SHOTOKU_TELEGRAM_CHAT_ID` are refused and logged; messages from strangers get no reply.
 - **The channel is recorded.** The approval in the ledger carries `"via": "telegram:<your user ID>"`, so the audit trail shows the answer came from your phone, not the terminal.
@@ -62,7 +64,7 @@ Your phone gets "Shotoku is watching." Leave it running while your agent works. 
 
 **It is not a sandbox.** It puts your answer on another device, which is worth having: an agent can no longer reach the approval by typing into the terminal you are watching. But a process running as your user can still run `shotoku approve` or write the ledger directly. Real separation means the agent runs without access to Shotoku's files.
 
-**The message goes through Telegram.** The decision itself is made on your machine, and nothing about it depends on Telegram. The notification does: the agent's name, the tool or vendor, the amount, where the amount came from (for PayPal, the capture or dispute ID) and the reason are sent to Telegram's servers so they can reach your phone. No other tool argument is sent. If that is not acceptable for your data, approve with `shotoku approve` or the TUI instead.
+**The message goes through Telegram.** The decision itself is made on your machine, and nothing about it depends on Telegram. The notification does: the agent's name, the tool or vendor, the amount and its currency, where the amount came from (for PayPal, the capture or dispute ID), the counterparty, the arguments your policy lists under `show`, and the reason are sent to Telegram's servers so they can reach your phone. No other tool argument is sent. If that is not acceptable for your data, approve with `shotoku approve` or the TUI instead.
 
 ## Environment variables
 
