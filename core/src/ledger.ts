@@ -20,7 +20,7 @@ import type {
   OpenDenial,
   OpenGrant,
 } from "./types.js";
-import { ShotokuError, errorMessage } from "./errors.js";
+import { ShotokuError, errorCode, errorMessage } from "./errors.js";
 import { isAuthorizationStatus } from "./validation.js";
 import { canonicalizeLedgerPath } from "./paths.js";
 import { grantSignature } from "./grant.js";
@@ -284,6 +284,27 @@ async function removeStaleLock(lockPath: string): Promise<void> {
 }
 
 /**
+ * Whether a failed exclusive create of the lockfile means "another writer has
+ * it, wait" rather than "this cannot work, give up".
+ *
+ * EEXIST is the ordinary answer everywhere. Windows adds EPERM, EACCES and
+ * EBUSY for a lockfile that is being deleted, or that another process (an
+ * antivirus scan, say) briefly holds open without delete-sharing: the previous
+ * holder has released it, but the name is not free yet. That clears in
+ * milliseconds, so failing on it made concurrent writers throw spuriously.
+ * On POSIX those codes mean a real permission problem and still fail at once.
+ *
+ * Read at call time rather than once at load, so tests can cover both.
+ */
+function isLockContended(code: string | undefined): boolean {
+  if (code === "EEXIST") return true;
+  return (
+    process.platform === "win32" &&
+    (code === "EPERM" || code === "EACCES" || code === "EBUSY")
+  );
+}
+
+/**
  * Ledger paths locked by the current async call chain. Scoped to the chain
  * rather than the process: two `authorize()` calls started side by side get no
  * store and contend for the file lock normally, while work started *inside* a
@@ -328,10 +349,10 @@ export async function withLedgerLock<T>(
       handle = await open(lockPath, "wx");
       await handle.writeFile(`${process.pid}\n${new Date().toISOString()}\n`);
     } catch (error) {
-      const code = typeof error === "object" && error !== null
-        ? (error as { readonly code?: unknown }).code
-        : undefined;
-      if (code !== "EEXIST") {
+      const code = errorCode(error);
+      // With a handle, open() won and writeFile threw: that is our failure,
+      // never contention, whatever the code.
+      if (handle || !isLockContended(code)) {
         // We may already own the lockfile: open() succeeded and writeFile threw.
         // Releasing it here matters — the `finally` below is never reached on
         // this path, and a leaked lockfile blocks the ledger until it goes stale.
@@ -347,9 +368,13 @@ export async function withLedgerLock<T>(
 
       await removeStaleLock(lockPath);
       if (Date.now() - start >= LEDGER_LOCK_TIMEOUT_MS) {
+        // Name the code when it was not plain EEXIST: on Windows a lockfile
+        // that stays EPERM for the whole wait is a real permission problem,
+        // and the message should say so rather than blame another writer.
+        const detail = code === "EEXIST" ? "" : ` (last error: ${code})`;
         throw new ShotokuError(
           "ledger_lock_timeout",
-          `Timed out waiting for ledger lock "${lockPath}".`,
+          `Timed out waiting for ledger lock "${lockPath}"${detail}.`,
         );
       }
       await sleep(LEDGER_LOCK_RETRY_MS);

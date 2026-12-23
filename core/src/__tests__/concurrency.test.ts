@@ -25,6 +25,14 @@ beforeEach(async () => {
 
 const WRITERS = 20;
 
+/**
+ * Twenty writers queue on one lock, each re-reading the whole ledger. That
+ * takes well under a second alone, but several seconds when every package's
+ * suite runs at once, and Vitest's 5s default is the same as the lock's own
+ * timeout: the test could fail before the lock ever got the chance to.
+ */
+const CONCURRENT_TIMEOUT_MS = 20_000;
+
 function request(n: number) {
   return {
     actor: `agent-${n}`,
@@ -59,7 +67,7 @@ describe("ledger stays intact under concurrent writers", () => {
     const report = await getLedgerIntegrity(ledgerPath);
     expect(report.recordCount).toBe(WRITERS);
     expect(await readDecisions(ledgerPath)).toHaveLength(WRITERS);
-  });
+  }, CONCURRENT_TIMEOUT_MS);
 
   it("survives concurrent authorize() when the policy file is missing", async () => {
     const responses = await Promise.all(
@@ -70,7 +78,7 @@ describe("ledger stays intact under concurrent writers", () => {
 
     expect(responses.every((r) => r.status === "denied")).toBe(true);
     expect((await getLedgerIntegrity(ledgerPath)).recordCount).toBe(WRITERS);
-  });
+  }, CONCURRENT_TIMEOUT_MS);
 
   it("survives concurrent authorize() when the requests are invalid", async () => {
     await writeFile(policyPath, "rules:\n  - resource: openai.com\n    verdict: approved\n");
@@ -86,7 +94,7 @@ describe("ledger stays intact under concurrent writers", () => {
 
     expect(responses.every((r) => r.status === "denied")).toBe(true);
     expect((await getLedgerIntegrity(ledgerPath)).recordCount).toBe(WRITERS);
-  });
+  }, CONCURRENT_TIMEOUT_MS);
 
   it("survives valid and invalid requests racing against each other", async () => {
     await writeFile(policyPath, "rules:\n  - resource: openai.com\n    verdict: approved\n");
@@ -103,7 +111,7 @@ describe("ledger stays intact under concurrent writers", () => {
     );
 
     expect((await getLedgerIntegrity(ledgerPath)).recordCount).toBe(WRITERS);
-  });
+  }, CONCURRENT_TIMEOUT_MS);
 
   /**
    * approve() runs its whole read-check-append cycle inside withLedgerLock, so
