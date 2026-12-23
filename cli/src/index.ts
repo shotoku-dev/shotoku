@@ -45,6 +45,7 @@ import { createTelegramClient } from "./telegram/api.js";
 import { telegramConfigFromEnv } from "./telegram/config.js";
 import { runTelegram } from "./telegram/run.js";
 import { startDashboard } from "./ui/server.js";
+import { localVia } from "./via.js";
 
 const VALID_ACTIONS = validActions();
 const VALID_STATUSES = validStatuses();
@@ -226,7 +227,7 @@ program
   .action(async (id: string, opts: { ledger?: string }) => {
     try {
       const { ledgerPath } = await resolveRuntimePaths(opts);
-      const entry = await approve(id, { ledgerPath });
+      const entry = await approve(id, { ledgerPath, via: localVia("cli") });
       console.log(formatApproval(entry));
     } catch (err) {
       console.error(formatError(toUserSafeMessage(err)));
@@ -241,7 +242,7 @@ program
   .action(async (id: string, opts: { ledger?: string }) => {
     try {
       const { ledgerPath } = await resolveRuntimePaths(opts);
-      const entry = await deny(id, { ledgerPath });
+      const entry = await deny(id, { ledgerPath, via: localVia("cli") });
       console.log(formatApproval(entry));
     } catch (err) {
       console.error(formatError(toUserSafeMessage(err)));

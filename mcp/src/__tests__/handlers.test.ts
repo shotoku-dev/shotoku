@@ -105,5 +105,7 @@ describe("handleToolCall", () => {
 
     expect(result.isError).toBeUndefined();
     expect(result.structuredContent).toHaveProperty("approval");
+    // An agent approving through MCP is recorded as such, never as a human channel.
+    expect(result.structuredContent?.["approval"]).toMatchObject({ via: "mcp:claude-desktop" });
   });
 });

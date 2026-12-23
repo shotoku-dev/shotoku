@@ -13,6 +13,7 @@ import { Banner } from "./Banner.js";
 import { PendingPanel } from "./PendingPanel.js";
 import { HistoryPanel } from "./HistoryPanel.js";
 import { Footer } from "./Footer.js";
+import { localVia } from "../via.js";
 
 interface AppProps {
   readonly ledgerPath: string;
@@ -77,7 +78,7 @@ export function App({ ledgerPath }: AppProps) {
     if (key.return) {
       const entry = pending[selectedIndex];
       if (!entry) return;
-      void approve(entry.decisionId, { ledgerPath })
+      void approve(entry.decisionId, { ledgerPath, via: localVia("tui") })
         .then(() => {
           showFlash(`✓  Approved  ${entry.decisionId}`, true);
           void loadData();
@@ -90,7 +91,7 @@ export function App({ ledgerPath }: AppProps) {
     if (input === "d") {
       const entry = pending[selectedIndex];
       if (!entry) return;
-      void deny(entry.decisionId, { ledgerPath })
+      void deny(entry.decisionId, { ledgerPath, via: localVia("tui") })
         .then(() => {
           showFlash(`✗  Denied  ${entry.decisionId}`, false);
           void loadData();

@@ -187,9 +187,12 @@ export interface ApprovalEntry {
   readonly timestamp: string;
 
   /**
-   * The channel the human answered through, e.g. "telegram:123456" for a tap
-   * on a phone. Absent for the CLI and TUI. A tap on another device is a
-   * different claim from a command typed where the agent also runs.
+   * The channel the answer came through: "telegram:123456" for a tap on a
+   * phone, "cli:<os user>@<host>" or "tui:<os user>@<host>" on this machine,
+   * "dashboard", or "mcp:<actor>" when an agent answered through the MCP
+   * approval tools. Absent on approvals recorded before channels were. A tap
+   * on another device is a different claim from a command typed where the
+   * agent also runs, and none of these proves who the person was.
    */
   readonly via?: string;
 

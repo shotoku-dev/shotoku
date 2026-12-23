@@ -113,6 +113,7 @@ async function handleGetPendingApprovals(): Promise<CallToolResult> {
 async function handleApprovalAction(
   args: Record<string, unknown>,
   verdict: "approved" | "denied",
+  actor: string,
 ): Promise<CallToolResult> {
   const { decisionId } = args;
   if (typeof decisionId !== "string" || !decisionId) {
@@ -122,10 +123,11 @@ async function handleApprovalAction(
   const config = await loadConfig();
 
   try {
+    // Recorded as the agent's own answer, so the audit trail never mistakes
+    // it for a human channel.
+    const options = { ledgerPath: config.ledgerPath, via: `mcp:${actor}` };
     const approval =
-      verdict === "approved"
-        ? await approve(decisionId, { ledgerPath: config.ledgerPath })
-        : await deny(decisionId, { ledgerPath: config.ledgerPath });
+      verdict === "approved" ? await approve(decisionId, options) : await deny(decisionId, options);
     return jsonResult({ approval });
   } catch (error) {
     return errorResult(toUserSafeMessage(error));
@@ -140,8 +142,8 @@ export async function handleToolCall(
   if (name === "authorize_action") return handleAuthorizeAction(args, actor);
   if (name === "get_decision") return handleGetDecision(args);
   if (name === "get_pending_approvals") return handleGetPendingApprovals();
-  if (name === "approve_decision") return handleApprovalAction(args, "approved");
-  if (name === "deny_decision") return handleApprovalAction(args, "denied");
+  if (name === "approve_decision") return handleApprovalAction(args, "approved", actor);
+  if (name === "deny_decision") return handleApprovalAction(args, "denied", actor);
 
   return {
     content: [{ type: "text", text: `Unknown tool: "${name}".` }],
