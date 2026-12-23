@@ -1,6 +1,6 @@
 {
   "name": "shotoku-cli",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "type": "module",
   "description": "Shotoku CLI \u2014 local-first spend controls for AI agents. Budgets, approvals, audit.",
   "license": "MIT",

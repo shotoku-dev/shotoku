@@ -3,11 +3,10 @@
 All notable changes to the published packages. Versions are per package:
 `@shotoku/core`, `shotoku-cli`, `shotoku-mcp`.
 
-## Unreleased
+## v0.4.1 — 2026-12-23
 
-Proposed: `@shotoku/core` 0.4.1, `shotoku-cli` 0.3.1, `shotoku-mcp` 0.3.1
-(the CLI and MCP server pin the exact core version, so they need a release to
-get the fix).
+`@shotoku/core` 0.4.1, `shotoku-cli` 0.3.1, `shotoku-mcp` 0.3.1 (the CLI and
+MCP server pin the exact core version, so they are released to get the fix).
 
 ### Fixed
 
