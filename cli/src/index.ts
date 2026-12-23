@@ -24,6 +24,7 @@ import {
   validStatuses,
   verifyReceipt,
   verifySignedSnapshot,
+  formatMoney,
   type AuthorizationStatus,
 } from "@shotoku/core";
 import { App } from "./tui/App.js";
@@ -345,7 +346,9 @@ receipt
     console.log(`  Actor:    ${payload.actor}`);
     console.log(`  Action:   ${payload.action}`);
     console.log(`  Resource: ${payload.resource}`);
-    if (payload.amount !== undefined) console.log(`  Amount:   $${payload.amount}`);
+    if (payload.amount !== undefined) {
+      console.log(`  Amount:   ${formatMoney(payload.amount, payload.currency)}`);
+    }
     console.log(`  Expires:  ${new Date(payload.exp * 1000).toISOString()}`);
   });
 

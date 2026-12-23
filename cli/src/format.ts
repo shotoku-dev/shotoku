@@ -12,6 +12,7 @@ import {
   type OpenGrant,
   type ShotokuPaths,
 } from "@shotoku/core";
+import { amountText, detailLines } from "./details.js";
 
 const APPROVED = "✓ APPROVED";
 const DENIED = "✗ DENIED";
@@ -65,7 +66,8 @@ export function formatHistoryTable(entries: LedgerEntry[], options: HistoryOptio
   const lines: string[] = [];
   for (const entry of entries) {
     const icon = STATUS_ICON[entry.response.status];
-    const amount = entry.request.amount !== undefined ? ` $${entry.request.amount}` : "";
+    const money = amountText(entry.request);
+    const amount = money !== undefined ? ` ${money}` : "";
     const resolution = approvalMap.get(entry.decisionId);
     const resolutionTag = resolution
       ? `  [${resolution.verdict === "approved" ? "✓" : "✗"} ${resolution.verdict}]`
@@ -108,10 +110,14 @@ export function formatStatus(
   } else {
     lines.push(`${pending.length} pending approval${pending.length === 1 ? "" : "s"}:`);
     for (const entry of pending) {
-      const amount = entry.request.amount !== undefined ? ` · $${entry.request.amount}` : "";
+      const money = amountText(entry.request);
+      const amount = money !== undefined ? ` · ${money}` : "";
       lines.push("");
       lines.push(`  ◷  ${entry.decisionId}`);
       lines.push(`     ${entry.request.actor} · ${entry.request.action} · ${entry.request.resource}${amount} · ${formatAge(entry.timestamp)}`);
+      for (const detail of detailLines(entry.request, { amount: false })) {
+        lines.push(`     ${detail}`);
+      }
       for (const reason of entry.response.reasons) {
         lines.push(`     • ${reason.text}`);
       }
@@ -166,7 +172,11 @@ export function formatDecision(
   lines.push(`  Actor:    ${entry.request.actor}`);
   lines.push(`  Action:   ${entry.request.action}`);
   lines.push(`  Resource: ${entry.request.resource}`);
-  if (entry.request.amount !== undefined) lines.push(`  Amount:   $${entry.request.amount}`);
+  const money = amountText(entry.request);
+  if (money !== undefined) lines.push(`  Amount:   ${money}`);
+  for (const detail of detailLines(entry.request, { amount: false })) {
+    lines.push(`  ${detail}`);
+  }
   if (entry.request.rail) lines.push(`  Rail:     ${entry.request.rail}`);
   lines.push(`  Time:     ${formatDateTime(entry.timestamp)}`);
   lines.push("");

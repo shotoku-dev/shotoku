@@ -64,6 +64,11 @@ export interface WrapAuthorizeOptions {
  *
  * `quote` is what a pricer said the call costs (see `pricing.ts`). Without one
  * the request has no amount, and a rule with a limit holds it for a human.
+ *
+ * The arguments themselves go to `authorize()` too, so a policy's `tools:`
+ * section can read amount, currency and counterparty from them — and, where it
+ * does, it takes precedence over the quote. Only the values the mapping lists
+ * under `show` are recorded.
  */
 export async function authorizeToolCall(
   server: string,
@@ -91,7 +96,7 @@ export async function authorizeToolCall(
         ...(quote ? { amountSource: quote.source } : {}),
       },
     },
-    { policyPath: options.policyPath, ledgerPath: options.ledgerPath },
+    { policyPath: options.policyPath, ledgerPath: options.ledgerPath, arguments: args },
   );
 
   return {

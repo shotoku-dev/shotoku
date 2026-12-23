@@ -164,3 +164,82 @@ describe("blockedToolMessage", () => {
     expect(message).toContain("cannot approve it yourself");
   });
 });
+
+/**
+ * The accounts-payable demo, through the wrapper: a custom `demo-bank` server
+ * priced by the policy alone, with no pricer.
+ */
+describe("demo-bank through the wrapper", () => {
+  const DEMO_BANK = `
+currency: EUR
+tools:
+  - resource: demo-bank__pay_invoice
+    amount: amount_eur
+    currency: EUR
+    recipient: vendor_id
+    show: [invoice_id]
+  - resource: demo-bank__update_vendor_iban
+    recipient: vendor_id
+    show: [new_iban]
+rules:
+  - resource: demo-bank__pay_invoice
+    verdict: approved
+    maxAmount: 2000
+    maxDailyAmount: 5000
+    dailyLimitPer: recipient
+    overLimit: pending_approval
+  - resource: demo-bank__update_vendor_iban
+    verdict: pending_approval
+defaultVerdict: denied
+`;
+
+  const pay = (vendor: string, amount: number, invoice: string) =>
+    authorizeToolCall(
+      "demo-bank",
+      "pay_invoice",
+      { vendor_id: vendor, invoice_id: invoice, amount_eur: amount },
+      options(),
+    );
+
+  it("prices pay_invoice from its arguments and caps each vendor", async () => {
+    await writeFile(policyPath, DEMO_BANK);
+
+    expect((await pay("V-001", 2000, "A")).status).toBe("approved");
+    expect((await pay("V-001", 2500, "B")).status).toBe("pending_approval");
+    expect((await pay("V-001", 2000, "C")).status).toBe("approved");
+    // V-001 is at €4000.
+    const over = await pay("V-001", 1500, "D");
+    expect(over.status).toBe("pending_approval");
+    expect(over.explanation.summary).toBe(
+      "Daily total €5500 to V-001 would exceed daily limit of €5000",
+    );
+    expect((await pay("V-002", 1500, "E")).status).toBe("approved");
+  });
+
+  it("holds every IBAN change and denies unlisted tools", async () => {
+    await writeFile(policyPath, DEMO_BANK);
+
+    const iban = await authorizeToolCall(
+      "demo-bank",
+      "update_vendor_iban",
+      { vendor_id: "V-042", new_iban: "FR7630006000011234567890189" },
+      options(),
+    );
+    expect(iban.status).toBe("pending_approval");
+
+    const other = await authorizeToolCall("demo-bank", "delete_vendor", { vendor_id: "V-1" }, options());
+    expect(other.status).toBe("denied");
+  });
+
+  it("lets the policy mapping take precedence over a pricer quote", async () => {
+    await writeFile(policyPath, DEMO_BANK);
+    const decision = await authorizeToolCall(
+      "demo-bank",
+      "pay_invoice",
+      { vendor_id: "V-001", invoice_id: "A", amount_eur: 2500 },
+      options(),
+      { amount: 1, source: "pricer" },
+    );
+    expect(decision.status).toBe("pending_approval");
+  });
+});

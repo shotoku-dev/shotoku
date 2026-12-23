@@ -255,3 +255,34 @@ describe("buildDashboardState — integrity", () => {
     expect(broken.integrity).toEqual({ ok: false, message: "hash chain broken at record 4" });
   });
 });
+
+describe("buildDashboardState — currency and counterparty", () => {
+  it("carries the currency, counterparty and shown arguments of each decision", () => {
+    const state = buildDashboardState(
+      input({
+        policy: { ...policy, currency: "EUR" },
+        decisions: [
+          decision("dec_pay", "pending_approval", 1, {
+            resource: "demo-bank__pay_invoice",
+            amount: 2500,
+            currency: "EUR",
+            recipient: "V-042",
+            context: { display: { invoice_id: "INV-1" } },
+          }),
+        ],
+      }),
+    );
+
+    expect(state.currency).toBe("EUR");
+    expect(state.pending[0]).toMatchObject({
+      currency: "EUR",
+      recipient: "V-042",
+      shown: [["invoice_id", "INV-1"]],
+    });
+    expect(state.history[0]).toMatchObject({ currency: "EUR", recipient: "V-042" });
+  });
+
+  it("defaults to USD without a policy currency", () => {
+    expect(buildDashboardState(input()).currency).toBe("USD");
+  });
+});

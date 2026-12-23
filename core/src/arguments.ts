@@ -75,6 +75,17 @@ function displayValue(value: unknown): string | undefined {
         ? String(value)
         : JSON.stringify(value);
   if (text === undefined) return undefined;
+  return oneLine(text);
+}
+
+/**
+ * Control characters become spaces. A shown value lands in a phone
+ * notification and a terminal; a newline in an argument must not be able to
+ * draw a fake "✓ APPROVED" line under the real request.
+ */
+export function oneLine(raw: string): string {
+  // eslint-disable-next-line no-control-regex
+  const text = raw.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ");
   return text.length > MAX_DISPLAY_LENGTH ? `${text.slice(0, MAX_DISPLAY_LENGTH - 1)}…` : text;
 }
 

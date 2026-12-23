@@ -1,5 +1,6 @@
 import { Box, Text, useStdout } from "ink";
-import type { LedgerEntry } from "@shotoku/core";
+import { formatMoney, type LedgerEntry } from "@shotoku/core";
+import { detailLines } from "../details.js";
 
 // Rows consumed by Banner (mini art + tagline + status + padding) and Footer.
 const CHROME_ROWS = 12;
@@ -23,9 +24,9 @@ function formatAge(iso: string): string {
   return `${Math.floor(diffHr / 24)}d`;
 }
 
-function formatAmount(amount: number | undefined): string {
+function formatAmount(amount: number | undefined, currency: string | undefined): string {
   if (amount === undefined || amount === 0) return "—";
-  return `$${amount % 1 === 0 ? amount : amount.toFixed(2)}`;
+  return formatMoney(amount % 1 === 0 ? amount : Number(amount.toFixed(2)), currency);
 }
 
 interface PendingItemProps {
@@ -53,8 +54,8 @@ function PendingItem({ entry, selected, expanded }: PendingItemProps) {
         </Box>
         <Box width={8}>
           {request.amount && request.amount > 0
-            ? <Text color="white">{formatAmount(request.amount)}</Text>
-            : <Text dimColor>{formatAmount(request.amount)}</Text>}
+            ? <Text color="white">{formatAmount(request.amount, request.currency)}</Text>
+            : <Text dimColor>{formatAmount(request.amount, request.currency)}</Text>}
         </Box>
         <Box width={22}>
           <Text dimColor>{request.actor}</Text>
@@ -67,6 +68,11 @@ function PendingItem({ entry, selected, expanded }: PendingItemProps) {
             <Text dimColor>id      </Text>
             <Text dimColor>{decisionId}</Text>
           </Box>
+          {detailLines(request).map((line, i) => (
+            <Box key={`detail-${i}`}>
+              <Text>{line}</Text>
+            </Box>
+          ))}
           {response.reasons.map((r, i) => (
             <Box key={i}>
               <Text dimColor>•  </Text>

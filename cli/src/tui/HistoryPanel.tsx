@@ -1,5 +1,5 @@
 import { Box, Text } from "ink";
-import type { ApprovalEntry, AuthorizationStatus, LedgerEntry } from "@shotoku/core";
+import { formatMoney, type ApprovalEntry, type AuthorizationStatus, type LedgerEntry } from "@shotoku/core";
 
 interface HistoryPanelProps {
   readonly entries: LedgerEntry[];
@@ -46,7 +46,8 @@ export function HistoryPanel({ entries, approvals }: HistoryPanelProps) {
         const status = response.status;
         const icon = STATUS_ICON[status];
         const color = STATUS_COLOR[status];
-        const amount = request.amount !== undefined ? ` $${request.amount}` : "";
+        const amount =
+          request.amount !== undefined ? ` ${formatMoney(request.amount, request.currency)}` : "";
         const resolution = approvalMap.get(decisionId);
         const resTag = resolution
           ? `  [${resolution.verdict === "approved" ? "✓" : "✗"} ${resolution.verdict}]`

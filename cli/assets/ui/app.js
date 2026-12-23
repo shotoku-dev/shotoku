@@ -54,9 +54,15 @@
     return node;
   }
 
-  function money(value) {
+  const SYMBOLS = { USD: "$", EUR: "€", GBP: "£" };
+  // The policy currency, from the last state; each row may carry its own.
+  let defaultCurrency = "USD";
+
+  function money(value, currency) {
     if (value === undefined || value === null) return "";
-    return `$${Number(value).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+    const code = String(currency || defaultCurrency).toUpperCase();
+    const number = Number(value).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+    return SYMBOLS[code] !== undefined ? `${SYMBOLS[code]}${number}` : `${number} ${code}`;
   }
 
   function age(seconds) {
@@ -201,7 +207,7 @@
   function actionsCell(params) {
     const row = params.data;
     const wrap = el("div", "actions");
-    const what = `${row.amount !== undefined ? `${money(row.amount)} ` : ""}${row.resource}`;
+    const what = `${row.amount !== undefined ? `${money(row.amount, row.currency)} ` : ""}${row.resource}`;
     const approveButton = el("button", "btn btn-approve", "✓ Approve");
     const denyButton = el("button", "btn btn-deny", "✗ Deny");
     approveButton.type = "button";
@@ -241,7 +247,7 @@
     const card = el("div", "card");
     const top = el("div", "card-top");
     top.append(
-      el("span", "card-amount amount", row.amount !== undefined ? money(row.amount) : "no amount"),
+      el("span", "card-amount amount", row.amount !== undefined ? money(row.amount, row.currency) : "no amount"),
       el("span", "mono card-tool", row.resource),
     );
     card.append(
@@ -282,7 +288,7 @@
     columnDefs: [
       { headerName: "Agent", field: "actor", width: 132 },
       { headerName: "Tool or vendor", field: "resource", flex: 1, minWidth: 226, cellClass: "mono", tooltipValueGetter: (p) => `${p.data.resource} · ${p.data.decisionId}` },
-      { headerName: "Amount", field: "amount", width: 96, valueFormatter: (p) => money(p.value), type: "rightAligned", cellClass: `${RIGHT} amount-strong` },
+      { headerName: "Amount", field: "amount", width: 96, valueFormatter: (p) => money(p.value, p.data && p.data.currency), type: "rightAligned", cellClass: `${RIGHT} amount-strong` },
       { headerName: "Why a human", field: "summary", flex: 1.6, minWidth: 226, tooltipValueGetter: (p) => [p.data.summary, p.data.amountSource].filter(Boolean).join(" · ") },
       { headerName: "Waiting", field: "ageSeconds", width: 88, valueFormatter: (p) => age(p.value), cellClass: "amount muted-cell" },
       { headerName: "", field: "decisionId", colId: "actions", width: 212, pinned: "right", sortable: false, resizable: false, cellRenderer: actionsCell },
@@ -335,7 +341,7 @@
       { headerName: "Human answer", field: "resolution", width: 214, cellRenderer: resolutionCell, valueFormatter: (p) => (p.value ? `${p.value.verdict} ${p.value.via ?? "terminal"}` : "") },
       { headerName: "Agent", field: "actor", width: 150 },
       { headerName: "Tool or vendor", field: "resource", flex: 1.5, minWidth: 140, cellClass: "mono" },
-      { headerName: "Amount", field: "amount", width: 110, valueFormatter: (p) => money(p.value), type: "rightAligned", cellClass: RIGHT },
+      { headerName: "Amount", field: "amount", width: 110, valueFormatter: (p) => money(p.value, p.data && p.data.currency), type: "rightAligned", cellClass: RIGHT },
     ],
   });
 
@@ -440,8 +446,10 @@
     field(facts, "Tool or vendor", row.resource, "mono");
     field(facts, "Action", row.action, "mono");
     if (row.amount !== undefined) {
-      field(facts, "Amount", `${money(row.amount)}${row.amountSource ? `, from ${row.amountSource}` : ""}`);
+      field(facts, "Amount", `${money(row.amount, row.currency)}${row.amountSource ? `, from ${row.amountSource}` : ""}`);
     }
+    if (row.recipient !== undefined) field(facts, "Counterparty", row.recipient, "mono");
+    for (const [name, value] of row.shown || []) field(facts, name, value, "mono");
     field(facts, "Decided", new Date(row.timestamp).toLocaleString("en-US", { hour12: false }));
     if (row.resolution) {
       field(
@@ -484,6 +492,8 @@
   }
 
   function render(state) {
+    // Before the grids get their rows: budget and total cells format with it.
+    defaultCurrency = state.currency || "USD";
     pendingFresh.note(state.pending.map((row) => row.decisionId), settle(pendingGrid));
     historyFresh.note(state.history.map((row) => row.decisionId), settle(historyGrid));
     latestHistory = state.history;

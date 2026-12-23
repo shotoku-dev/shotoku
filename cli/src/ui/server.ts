@@ -10,6 +10,7 @@ import {
   deny,
   getLedgerIntegrity,
   getLedgerSnapshot,
+  policyCurrency,
   readApprovals,
   readDecisions,
   toUserSafeMessage,
@@ -161,12 +162,14 @@ function send(res: ServerResponse, status: number, body: unknown): void {
 
 /** Reads everything fresh on each call: the ledger is the only state. */
 async function loadState(options: DashboardOptions): Promise<DashboardState> {
-  const [decisions, approvals, snapshot, integrity, policy] = await Promise.all([
+  const policy = await loadPolicy(options.policyPath);
+  // Totals in the policy's currency only, as authorize() counts them.
+  const currency = "policy" in policy ? policyCurrency(policy.policy) : undefined;
+  const [decisions, approvals, snapshot, integrity] = await Promise.all([
     readDecisions(options.ledgerPath),
     readApprovals(options.ledgerPath),
-    getLedgerSnapshot(options.ledgerPath),
+    getLedgerSnapshot(options.ledgerPath, currency !== undefined ? { currency } : {}),
     loadIntegrity(options.ledgerPath),
-    loadPolicy(options.policyPath),
   ]);
 
   return buildDashboardState({

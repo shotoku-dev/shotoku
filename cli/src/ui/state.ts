@@ -2,6 +2,7 @@ import {
   findMatchingRule,
   fromMicros,
   matchesPattern,
+  policyCurrency,
   toMicros,
   type ApprovalEntry,
   type AuthorizationStatus,
@@ -9,6 +10,7 @@ import {
   type LedgerSnapshot,
   type Policy,
 } from "@shotoku/core";
+import { shownArguments } from "../details.js";
 
 /**
  * What the dashboard shows, computed from the ledger and the policy. Pure: the
@@ -46,6 +48,10 @@ export interface PendingRow {
   readonly resource: string;
   readonly amount?: number;
   readonly amountSource?: string;
+  readonly currency?: string;
+  readonly recipient?: string;
+  /** Argument values the policy's `show` list recorded, as [name, value]. */
+  readonly shown?: ReadonlyArray<readonly [string, string]>;
   readonly summary: string;
   readonly reasons: readonly string[];
 }
@@ -58,6 +64,9 @@ export interface HistoryRow {
   readonly resource: string;
   readonly amount?: number;
   readonly amountSource?: string;
+  readonly currency?: string;
+  readonly recipient?: string;
+  readonly shown?: ReadonlyArray<readonly [string, string]>;
   readonly status: AuthorizationStatus;
   /** The human answer to a pending decision, if there is one. */
   readonly resolution?: Resolution;
@@ -78,6 +87,8 @@ export interface BudgetRow {
 
 export interface DashboardState {
   readonly generatedAt: string;
+  /** The policy's currency, for budgets and totals. Each row carries its own. */
+  readonly currency: string;
   readonly pending: readonly PendingRow[];
   readonly history: readonly HistoryRow[];
   readonly budgets: readonly BudgetRow[];
@@ -92,11 +103,18 @@ export interface DashboardState {
   readonly policyError?: string;
 }
 
-function amountFields(entry: LedgerEntry): { amount?: number; amountSource?: string } {
+function amountFields(entry: LedgerEntry): Pick<
+  PendingRow,
+  "amount" | "amountSource" | "currency" | "recipient" | "shown"
+> {
   const source = entry.request.context?.["amountSource"];
+  const shown = shownArguments(entry.request);
   return {
     ...(entry.request.amount !== undefined ? { amount: entry.request.amount } : {}),
     ...(typeof source === "string" ? { amountSource: source } : {}),
+    ...(entry.request.currency !== undefined ? { currency: entry.request.currency } : {}),
+    ...(entry.request.recipient !== undefined ? { recipient: entry.request.recipient } : {}),
+    ...(shown.length > 0 ? { shown } : {}),
   };
 }
 
@@ -213,6 +231,7 @@ export function buildDashboardState(input: DashboardInput): DashboardState {
 
   return {
     generatedAt: input.now.toISOString(),
+    currency: input.policy ? policyCurrency(input.policy) : "USD",
     pending,
     history,
     budgets,

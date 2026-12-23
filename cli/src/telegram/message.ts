@@ -1,5 +1,6 @@
 import type { ApprovalEntry, LedgerEntry } from "@shotoku/core";
 import type { InlineKeyboard } from "./api.js";
+import { detailLines } from "../details.js";
 
 /**
  * What the approval bot says. Pure: a decision in, text and buttons out.
@@ -35,19 +36,13 @@ export function parseCallback(
   return undefined;
 }
 
-/** The lines every message about a decision shares: who, what, how much. */
+/**
+ * The lines every message about a decision shares: who, which tool, how much
+ * and in what currency, to whom, and the arguments the policy shows.
+ */
 function decisionLines(entry: LedgerEntry): string[] {
   const { request } = entry;
-  const lines = [`${request.actor} → ${request.resource}`];
-  if (request.amount !== undefined) {
-    const source = request.context?.["amountSource"];
-    lines.push(
-      typeof source === "string"
-        ? `Amount: $${request.amount} · ${source}`
-        : `Amount: $${request.amount}`,
-    );
-  }
-  return lines;
+  return [`${request.actor} → ${request.resource}`, ...detailLines(request)];
 }
 
 export function pendingMessage(entry: LedgerEntry): {
