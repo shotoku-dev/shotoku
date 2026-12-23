@@ -3,9 +3,9 @@
 All notable changes to the published packages. Versions are per package:
 `@shotoku/core`, `shotoku-cli`, `shotoku-mcp`.
 
-## Unreleased
+## v0.4.0 — 2026-12-23
 
-Proposed versions: `@shotoku/core` 0.4.0, `shotoku-cli` 0.3.0, `shotoku-mcp` 0.3.0.
+`@shotoku/core` 0.4.0, `shotoku-cli` 0.3.0, `shotoku-mcp` 0.3.0.
 
 Gaps found by running an accounts-payable agent against a custom MCP server
 (`demo-bank`) through the wrapper. Example: [examples/demo-bank/policy.yaml](examples/demo-bank/policy.yaml).
