@@ -605,6 +605,10 @@ function deriveHumanVerdicts(records: readonly LedgerRecord[]): HumanVerdicts {
       decisionId: record.decisionId,
       approvedAt: record.timestamp,
       signature,
+      // A malformed list lifts nothing rather than everything.
+      ...(decision.held !== undefined
+        ? { held: Array.isArray(decision.held) ? decision.held : [] }
+        : {}),
     });
     grants.set(signature, open);
   }

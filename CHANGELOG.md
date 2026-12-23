@@ -3,6 +3,24 @@
 All notable changes to the published packages. Versions are per package:
 `@shotoku/core`, `shotoku-cli`, `shotoku-mcp`.
 
+## Unreleased
+
+Proposed: `@shotoku/core` 0.4.1, `shotoku-cli` 0.3.1, `shotoku-mcp` 0.3.1
+(the CLI and MCP server pin the exact core version, so they need a release to
+get the fix).
+
+### Fixed
+
+- **A daily cap could be walked past with human approvals.** An amount over
+  `maxAmount` went to a human before `maxDailyAmount` was checked, and an
+  approval was redeemed without checking it again. With the demo-bank policy,
+  two approved €4200 invoices to one vendor paid €8400, and €4200 approved
+  then €1900 paid before the retry paid €6100, against a €5000 cap. Every
+  limit is now checked before the verdict, a limit that denies wins over one
+  that asks, and an approval lifts only the checks it was asked about: a cap
+  reached after it is refused, or asked again naming both limits. Approvals
+  recorded before this release lift every check, as before. (core)
+
 ## v0.4.0 — 2026-12-23
 
 `@shotoku/core` 0.4.0, `shotoku-cli` 0.3.0, `shotoku-mcp` 0.3.0.

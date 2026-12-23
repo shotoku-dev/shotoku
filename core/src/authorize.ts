@@ -368,6 +368,9 @@ async function decide(
         // Recording the grant here is also what spends it: a grant is open only
         // while no decision references it.
         ...(grant !== undefined ? { grant } : {}),
+        ...(result.status === "pending_approval" && result.held !== undefined
+          ? { held: result.held }
+          : {}),
       },
       options.ledgerPath,
     );

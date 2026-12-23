@@ -105,6 +105,8 @@ Rule matching is **first-match-wins**. Rule order in the YAML file matters.
 
 `applyGrant` runs afterwards, as a separate pure function rather than a branch inside the evaluator. It upgrades `pending_approval` to `approved` when an unredeemed human approval matches the request signature, and **never touches any other verdict** — a grant must not lift a denial, least of all one caused by an exhausted budget. Keeping it separate makes that structural instead of a convention about branch order, and leaves `evaluatePolicy`, a published export, unchanged. See `core/src/grant.ts` for the signature and expiry rules.
 
+A grant lifts only the checks its human was asked about. `evaluatePolicy` checks every limit before deciding (a denying limit wins over one that asks) and returns the checks that asked as `held` (`rule`, `amount`, `recipient`, `maxAmount`, `maxDailyAmount`). The pending decision records them in the ledger, and `applyGrant` redeems only a grant whose `held` covers every check holding the retry. A daily cap reached after the approval is therefore a new question or a denial, never a pass. Decisions recorded before `held` existed lift every check, as they did.
+
 A redeemed grant produces an `approved` the evaluator never saw, so `authorize()` runs `applyBudgets` again on it. If a budget denies it, the grant is not recorded on the decision and stays open until it expires.
 
 ### `ledger.ts`

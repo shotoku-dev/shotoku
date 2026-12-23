@@ -145,6 +145,9 @@ export interface LedgerEntry {
    */
   readonly grant?: GrantReference;
 
+  /** On a pending decision: the checks a human approval of it lifts. */
+  readonly held?: readonly HeldCheck[];
+
   readonly integrity?: LedgerIntegrity;
 }
 
@@ -165,6 +168,12 @@ export interface OpenGrant {
 
   /** Signature of the request that was approved. See `grantSignature`. */
   readonly signature: string;
+
+  /**
+   * The checks this approval lifts, from the pending decision. Absent on
+   * decisions recorded before checks were tracked: those lift every check.
+   */
+  readonly held?: readonly HeldCheck[];
 }
 
 /**
@@ -433,4 +442,18 @@ export interface SnapshotVerification {
 export interface EvaluationResult {
   readonly status: AuthorizationStatus;
   readonly reasons: readonly ReasonItem[];
+
+  /**
+   * On `pending_approval`: every check that sent the request to a human. A
+   * human approval lifts these checks and no others, so a check that starts
+   * failing after the approval (a daily cap reached meanwhile) is asked again.
+   */
+  readonly held?: readonly HeldCheck[];
 }
+
+/**
+ * A check that asked a human instead of deciding: the rule's own verdict
+ * (`rule`), an amount or counterparty that could not be read (`amount`,
+ * `recipient`), or a limit with `overLimit: pending_approval`.
+ */
+export type HeldCheck = "rule" | "amount" | "recipient" | "maxAmount" | "maxDailyAmount";

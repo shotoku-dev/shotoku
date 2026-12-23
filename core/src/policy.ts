@@ -2,6 +2,7 @@ import type {
   AuthorizeRequest,
   EvaluationResult,
   GrantReference,
+  HeldCheck,
   LedgerSnapshot,
   Policy,
   PolicyRule,
@@ -119,13 +120,18 @@ function evaluateRules(
         ? { type: "escalated", text: `${request.resource} is not on the allowlist` }
         : { type: "blocked", text: `${request.resource} is not on the allowlist` };
 
-    return { status: defaultVerdict, reasons: [reason] };
+    return defaultVerdict === "pending_approval"
+      ? { status: defaultVerdict, reasons: [reason], held: ["rule"] }
+      : { status: defaultVerdict, reasons: [reason] };
   }
 
   const reasons: ReasonItem[] = [
     { type: "policy_match", text: `${request.resource} matched rule` },
   ];
 
+  if (matchedRule.verdict === "pending_approval") {
+    return { status: "pending_approval", reasons, held: ["rule"] };
+  }
   if (matchedRule.verdict !== "approved") {
     return { status: matchedRule.verdict, reasons };
   }
@@ -164,45 +170,61 @@ function evaluateRules(
             text: `${lead}; the ${limits.join(" and ")} cannot be checked`,
           },
         ],
+        held: ["amount"],
       };
     }
   }
 
+  // Every limit is checked before the verdict. Stopping at the first one that
+  // asks a human would hide a later one that denies, and approving the
+  // question would then spend past it.
+  const held: HeldCheck[] = [];
+  const exceeded = (
+    limit: "maxAmount" | "maxDailyAmount",
+    check: "limit_check" | "budget_check",
+    text: string,
+  ): EvaluationResult | undefined => {
+    if (overLimitVerdict(matchedRule, limit) === "pending_approval") {
+      held.push(limit);
+      reasons.push({ type: "escalated", text });
+      return undefined;
+    }
+    return denied(reasons, { type: check, text });
+  };
+
   if (amount !== undefined && matchedRule.maxAmount !== undefined) {
     if (toMicros(amount) > toMicros(matchedRule.maxAmount)) {
-      return overLimit(
-        matchedRule,
-        reasons,
+      const verdict = exceeded(
+        "maxAmount",
         "limit_check",
         `Amount ${money(amount)} exceeds per-transaction limit of ${money(matchedRule.maxAmount)}`,
       );
-    }
-    reasons.push({
+      if (verdict) return verdict;
+    } else reasons.push({
       type: "limit_check",
       text: `Amount ${money(amount)} is within per-transaction limit of ${money(matchedRule.maxAmount)}`,
     });
   }
 
-  if (matchedRule.maxDailyAmount !== undefined) {
-    const limit = money(matchedRule.maxDailyAmount);
-    const perRecipient = matchedRule.dailyLimitPer === "recipient";
+  const dailyLimit = matchedRule.maxDailyAmount;
+  const perRecipient = matchedRule.dailyLimitPer === "recipient";
+  // Fail closed, like an unknown amount: a per-counterparty ceiling with no
+  // counterparty to count against is no ceiling at all.
+  const recipientUnknown =
+    perRecipient && (request.recipient === undefined || ledger.recipientTotals === undefined);
 
-    // Fail closed, like an unknown amount: a per-counterparty ceiling with no
-    // counterparty to count against is no ceiling at all.
-    if (perRecipient && (request.recipient === undefined || ledger.recipientTotals === undefined)) {
-      const lead =
-        request.recipient === undefined
-          ? "Counterparty unknown"
-          : "Per-counterparty totals are unavailable";
-      return {
-        status: "pending_approval",
-        reasons: [
-          ...reasons,
-          { type: "escalated", text: `${lead}; the ${limit} daily limit per counterparty cannot be checked` },
-        ],
-      };
-    }
-
+  if (dailyLimit !== undefined && recipientUnknown) {
+    const lead =
+      request.recipient === undefined
+        ? "Counterparty unknown"
+        : "Per-counterparty totals are unavailable";
+    held.push("recipient");
+    reasons.push({
+      type: "escalated",
+      text: `${lead}; the ${money(dailyLimit)} daily limit per counterparty cannot be checked`,
+    });
+  } else if (dailyLimit !== undefined) {
+    const limit = money(dailyLimit);
     const spentMicros =
       perRecipient && request.recipient !== undefined && ledger.recipientTotals !== undefined
         ? (ledger.recipientTotals[
@@ -210,46 +232,54 @@ function evaluateRules(
           ] ?? 0)
         : (ledger.dailyTotals[ledgerKey(request.actor, request.resource)] ?? 0);
     const incomingMicros = toMicros(amount ?? 0);
-    const limitMicros = toMicros(matchedRule.maxDailyAmount);
+    const limitMicros = toMicros(dailyLimit);
     const totalMicros = spentMicros + incomingMicros;
     const to = perRecipient ? ` to ${request.recipient}` : "";
     const forRecipient = perRecipient ? ` for ${request.recipient}` : "";
 
     if (totalMicros > limitMicros) {
-      return overLimit(
-        matchedRule,
-        reasons,
+      const verdict = exceeded(
+        "maxDailyAmount",
         "budget_check",
         `Daily total ${money(fromMicros(totalMicros))}${to} would exceed daily limit of ${limit}`,
       );
+      if (verdict) return verdict;
+    } else {
+      reasons.push({
+        type: "budget_check",
+        text: `Daily budget remaining${forRecipient}: ${money(fromMicros(limitMicros - totalMicros))}`,
+      });
     }
-    reasons.push({
-      type: "budget_check",
-      text: `Daily budget remaining${forRecipient}: ${money(fromMicros(limitMicros - totalMicros))}`,
-    });
   }
 
+  if (held.length > 0) return { status: "pending_approval", reasons, held };
   return { status: matchedRule.verdict, reasons };
 }
 
 /**
- * The verdict for a request over one of its rule's limits: a denial, or with
- * `overLimit: pending_approval` a question for a human. Escalated, the failed
- * check is the reason a human is asked, so it is recorded as `escalated` and
- * the pending explanation leads with it.
+ * What a request over `limit` gets: `pending_approval` asks a human (the failed
+ * check is recorded as `escalated`, and the pending explanation leads with
+ * it), anything else denies.
  */
-function overLimit(
-  rule: PolicyRule,
-  reasons: readonly ReasonItem[],
-  check: "limit_check" | "budget_check",
-  text: string,
-): EvaluationResult {
-  const limit = check === "limit_check" ? "maxAmount" : "maxDailyAmount";
-  const verdict = typeof rule.overLimit === "object" ? rule.overLimit[limit] : rule.overLimit;
-  if (verdict === "pending_approval") {
-    return { status: "pending_approval", reasons: [...reasons, { type: "escalated", text }] };
-  }
-  return { status: "denied", reasons: [...reasons, { type: check, text }] };
+function overLimitVerdict(rule: PolicyRule, limit: "maxAmount" | "maxDailyAmount") {
+  return typeof rule.overLimit === "object" ? rule.overLimit[limit] : rule.overLimit;
+}
+
+/**
+ * A denial ending in `cause`, the reason its explanation shows. A limit that
+ * had asked a human before it is no longer a question: it is reported as the
+ * failed check it is.
+ */
+function denied(reasons: readonly ReasonItem[], cause: ReasonItem): EvaluationResult {
+  return {
+    status: "denied",
+    reasons: [
+      ...reasons.map((reason): ReasonItem =>
+        reason.type === "escalated" ? { type: "limit_check", text: reason.text } : reason,
+      ),
+      cause,
+    ],
+  };
 }
 
 /**
@@ -375,7 +405,14 @@ export function applyGrant(
   const grants = ledger.openGrants ?? [];
   if (grants.length === 0) return { result };
 
-  const grant = findRedeemableGrant(request, grants, grantTtlSeconds(policy), now);
+  // An approval lifts the checks its human was asked about and no others. A
+  // check failing now that was not failing then (the daily cap reached since)
+  // is a new question, so the request stays pending with every reason.
+  const held = result.held ?? [];
+  const covering = grants.filter(
+    (grant) => grant.held === undefined || held.every((check) => grant.held?.includes(check)),
+  );
+  const grant = findRedeemableGrant(request, covering, grantTtlSeconds(policy), now);
   if (!grant) return { result };
 
   const reasons: ReasonItem[] = [

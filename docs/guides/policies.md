@@ -281,7 +281,9 @@ rules:
 defaultVerdict: denied
 ```
 
-`overLimit: pending_approval` instead would send the daily cap to a human too. A different ceiling for one vendor is a rule with `recipients: [V-042]` placed above the general one.
+`overLimit: pending_approval` instead would send the daily cap to a human too.
+
+Every limit is checked before the verdict, and a limit that denies wins over one that asks: a €4200 invoice to a vendor already paid €4200 today is refused outright, not sent for approval. A human approval lifts only the limits it was asked about. If the daily cap is reached between the approval and the agent's retry (a €1900 invoice paid meanwhile), the retry is checked again: refused with `maxDailyAmount: denied`, or a new question naming both limits with `pending_approval`. A different ceiling for one vendor is a rule with `recipients: [V-042]` placed above the general one.
 
 ### Default deny
 
