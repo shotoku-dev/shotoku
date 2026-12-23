@@ -244,7 +244,9 @@ function overLimit(
   check: "limit_check" | "budget_check",
   text: string,
 ): EvaluationResult {
-  if (rule.overLimit === "pending_approval") {
+  const limit = check === "limit_check" ? "maxAmount" : "maxDailyAmount";
+  const verdict = typeof rule.overLimit === "object" ? rule.overLimit[limit] : rule.overLimit;
+  if (verdict === "pending_approval") {
     return { status: "pending_approval", reasons: [...reasons, { type: "escalated", text }] };
   }
   return { status: "denied", reasons: [...reasons, { type: check, text }] };

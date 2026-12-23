@@ -62,6 +62,8 @@ export default [
       "**/node_modules/**",
       "web/.next/**",
       "clawvisor/**",
+      // Local agent worktrees: full copies of this repo, linted where they came from.
+      ".claude/**",
       // The hosted demo: AG Grid's minified bundle, and a verbatim copy of
       // cli/assets/ui/app.js, which is linted where it lives.
       "web/public/demo/vendor/**",

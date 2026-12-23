@@ -434,10 +434,12 @@ function validateRule(value: unknown, index: number): PolicyRule {
     // Each misuse is rejected rather than ignored, like a misspelled field: an
     // overLimit that can never apply means the author expected something else.
     const overLimit = value["overLimit"];
-    if (overLimit !== "pending_approval" && overLimit !== "denied") {
+    if (isRecord(overLimit)) {
+      validateOverLimitByLimit(overLimit, rule, index);
+    } else if (overLimit !== "pending_approval" && overLimit !== "denied") {
       throw new ShotokuError(
         "policy_invalid",
-        `rules[${index}].overLimit must be pending_approval or denied`,
+        `rules[${index}].overLimit must be pending_approval or denied, or set per limit (maxAmount: …, maxDailyAmount: …)`,
       );
     }
     if (rule.maxAmount === undefined && rule.maxDailyAmount === undefined) {
@@ -456,6 +458,32 @@ function validateRule(value: unknown, index: number): PolicyRule {
   }
 
   return rule;
+}
+
+const OVER_LIMIT_KEYS: ReadonlySet<string> = new Set(["maxAmount", "maxDailyAmount"]);
+
+function validateOverLimitByLimit(
+  value: Record<string, unknown>,
+  rule: PolicyRule,
+  index: number,
+): void {
+  const label = `rules[${index}].overLimit`;
+  const unknownKeyError = hasOnlyKnownKeys(value, OVER_LIMIT_KEYS, label);
+  if (unknownKeyError) throw new ShotokuError("policy_invalid", unknownKeyError);
+
+  const keys = Object.keys(value);
+  if (keys.length === 0) {
+    throw new ShotokuError("policy_invalid", `${label} must name maxAmount or maxDailyAmount`);
+  }
+  for (const key of keys) {
+    const verdict = value[key];
+    if (verdict !== "pending_approval" && verdict !== "denied") {
+      throw new ShotokuError("policy_invalid", `${label}.${key} must be pending_approval or denied`);
+    }
+    if (rule[key as "maxAmount" | "maxDailyAmount"] === undefined) {
+      throw new ShotokuError("policy_invalid", `${label}.${key} needs ${key} on the rule`);
+    }
+  }
 }
 
 function validateBudget(value: unknown, index: number): PolicyBudget {

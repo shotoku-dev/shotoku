@@ -230,10 +230,12 @@ export interface PolicyRule {
 
   /**
    * What a request over `maxAmount` or `maxDailyAmount` gets. `denied` (the
-   * default) refuses it; `pending_approval` asks a human instead. Agent
-   * `budgets` are not affected: over a budget is always a denial.
+   * default) refuses it; `pending_approval` asks a human instead. A string
+   * applies to both limits; an object sets each one, and a limit it does not
+   * name is denied. Agent `budgets` are not affected: over a budget is always
+   * a denial.
    */
-  readonly overLimit?: OverLimitVerdict;
+  readonly overLimit?: OverLimitVerdict | OverLimitByLimit;
 
   /**
    * What `maxDailyAmount` is counted per. `resource` (the default): per actor
@@ -276,6 +278,12 @@ export interface ToolMapping {
 }
 
 export type OverLimitVerdict = "denied" | "pending_approval";
+
+/** `overLimit` set per limit, e.g. ask a human per invoice, deny past the day. */
+export interface OverLimitByLimit {
+  readonly maxAmount?: OverLimitVerdict;
+  readonly maxDailyAmount?: OverLimitVerdict;
+}
 
 /**
  * A spend ceiling across every resource, checked after the rules.

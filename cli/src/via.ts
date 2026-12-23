@@ -13,6 +13,7 @@ export function localVia(
   identity?: { readonly username: string; readonly hostname: string },
 ): string {
   const who = identity ?? currentIdentity();
+  // eslint-disable-next-line no-control-regex -- stripping control characters is the point
   const clean = (value: string) => value.replace(/[\u0000-\u001f\u007f]/g, " ").trim() || "unknown";
   return `${surface}:${clean(who.username)}@${clean(who.hostname)}`;
 }
