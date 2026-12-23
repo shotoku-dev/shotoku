@@ -15,3 +15,4 @@ export * from "./paths.js";
 export * from "./grant.js";
 export * from "./recipient.js";
 export * from "./arguments.js";
+export * from "./anchor.js";

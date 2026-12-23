@@ -24,6 +24,7 @@ import {
   validStatuses,
   verifyReceipt,
   verifySignedSnapshot,
+  getLedgerIntegrity,
   formatMoney,
   type AuthorizationStatus,
 } from "@shotoku/core";
@@ -33,6 +34,7 @@ import {
   formatDecision,
   formatError,
   formatHistoryTable,
+  formatAnchorNotice,
   formatResponse,
   formatStatus,
   type HistoryOptions,
@@ -180,6 +182,8 @@ program
       ...(opts.status !== undefined && { status: opts.status }),
     };
     console.log(formatHistoryTable(entries, historyOpts));
+    const notice = formatAnchorNotice(await getLedgerIntegrity(ledgerPath));
+    if (notice !== undefined) console.log(`\n${notice}`);
   });
 
 program

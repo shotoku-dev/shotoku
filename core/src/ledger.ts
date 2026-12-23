@@ -25,6 +25,7 @@ import { isAuthorizationStatus } from "./validation.js";
 import { canonicalizeLedgerPath } from "./paths.js";
 import { grantSignature } from "./grant.js";
 import { recipientTotalKey } from "./recipient.js";
+import { checkAnchor, readAnchor, writeAnchor, type ChainPosition } from "./anchor.js";
 import {
   LEDGER_GENESIS_HASH,
   hashLedgerRecord,
@@ -186,13 +187,14 @@ async function ensureLedgerDir(ledgerPath: string): Promise<void> {
   await mkdir(dirname(ledgerPath), { recursive: true });
 }
 
-function emptyLedgerState(): LedgerReadState {
+function emptyLedgerState(anchored: LedgerIntegrityReport["anchor"]): LedgerReadState {
   return {
     records: [],
     report: {
       recordCount: 0,
       legacyRecordCount: 0,
       headHash: LEDGER_GENESIS_HASH,
+      ...(anchored !== undefined ? { anchor: anchored } : {}),
     },
   };
 }
@@ -225,6 +227,10 @@ async function readLedgerFile(ledgerPath: string): Promise<string | undefined> {
  * and still throws.
  */
 async function readLedgerState(ledgerPath: string): Promise<LedgerReadState> {
+  // Before the file, never after: see readAnchor.
+  const anchor = await readAnchor(ledgerPath);
+  const anchorState = anchor === undefined ? "missing" : anchor.signature ? "signed" : "unsigned";
+
   let raw = await readLedgerFile(ledgerPath);
 
   if (raw !== undefined && raw.length > 0 && !raw.endsWith("\n")) {
@@ -232,9 +238,14 @@ async function readLedgerState(ledgerPath: string): Promise<LedgerReadState> {
     raw = await readLedgerFile(ledgerPath);
   }
 
-  if (raw === undefined || !raw.trim()) return emptyLedgerState();
+  if (raw === undefined || !raw.trim()) {
+    if (anchor !== undefined) checkAnchor(ledgerPath, anchor, []);
+    return emptyLedgerState(anchorState);
+  }
 
   const records: LedgerRecord[] = [];
+  const positions: ChainPosition[] = [];
+  let chained = false;
   const lines = raw.split("\n");
   const lastLineIsUncommitted = !raw.endsWith("\n");
   let previousHash = LEDGER_GENESIS_HASH;
@@ -253,10 +264,24 @@ async function readLedgerState(ledgerPath: string): Promise<LedgerReadState> {
       i + 1,
     );
 
+    // Records without integrity data are legacy only as a prefix, from before
+    // the chain existed. After the first chained record, a record without it
+    // is one whose fields were stripped.
+    if (integrity.legacy && chained) {
+      throw new ShotokuError(
+        "ledger_corrupt",
+        `Ledger is corrupt at line ${i + 1}: record has no integrity data, but earlier records are chained`,
+      );
+    }
+    if (!integrity.legacy) chained = true;
+
     previousHash = integrity.hash;
     if (integrity.legacy) legacyRecordCount += 1;
+    positions.push({ sequence: records.length + 1, writtenHash: record.integrity?.hash });
     records.push(record);
   }
+
+  if (anchor !== undefined) checkAnchor(ledgerPath, anchor, positions);
 
   return {
     records,
@@ -264,6 +289,7 @@ async function readLedgerState(ledgerPath: string): Promise<LedgerReadState> {
       recordCount: records.length,
       legacyRecordCount,
       headHash: previousHash,
+      anchor: anchorState,
     },
   };
 }
@@ -281,6 +307,19 @@ async function removeStaleLock(lockPath: string): Promise<void> {
   } catch {
     // If the lock disappeared between attempts, the next open() will succeed.
   }
+}
+
+/**
+ * Whether a failed lockfile create means "someone else holds it, retry".
+ *
+ * EEXIST everywhere. On Windows also EPERM and EACCES: a lockfile its holder
+ * has just deleted stays "delete pending" until every handle on it closes, and
+ * creating it again in that window fails with one of those instead. A real
+ * permission problem still surfaces, as a lock timeout after a few seconds.
+ */
+export function isLockContention(code: unknown, platform: string = process.platform): boolean {
+  if (code === "EEXIST") return true;
+  return platform === "win32" && (code === "EPERM" || code === "EACCES");
 }
 
 /**
@@ -321,6 +360,7 @@ export async function withLedgerLock<T>(
 
   const lockPath = `${canonical}.lock`;
   const start = Date.now();
+  let lastCode: unknown;
 
   while (true) {
     let handle: Awaited<ReturnType<typeof open>> | undefined;
@@ -331,7 +371,9 @@ export async function withLedgerLock<T>(
       const code = typeof error === "object" && error !== null
         ? (error as { readonly code?: unknown }).code
         : undefined;
-      if (code !== "EEXIST") {
+      // Contention only if open() itself failed. Once we hold a handle, the
+      // lockfile is ours and any error writing it is a real one.
+      if (handle !== undefined || !isLockContention(code)) {
         // We may already own the lockfile: open() succeeded and writeFile threw.
         // Releasing it here matters — the `finally` below is never reached on
         // this path, and a leaked lockfile blocks the ledger until it goes stale.
@@ -345,11 +387,14 @@ export async function withLedgerLock<T>(
         );
       }
 
+      lastCode = code;
       await removeStaleLock(lockPath);
       if (Date.now() - start >= LEDGER_LOCK_TIMEOUT_MS) {
         throw new ShotokuError(
           "ledger_lock_timeout",
-          `Timed out waiting for ledger lock "${lockPath}".`,
+          lastCode === "EEXIST"
+            ? `Timed out waiting for ledger lock "${lockPath}".`
+            : `Timed out waiting for ledger lock "${lockPath}" (last error: ${String(lastCode)}). Check that this directory is writable.`,
         );
       }
       await sleep(LEDGER_LOCK_RETRY_MS);
@@ -379,11 +424,11 @@ async function appendRecord(
 ): Promise<void> {
   try {
     await ensureLedgerDir(ledgerPath);
-    await appendFile(
-      ledgerPath,
-      `${JSON.stringify(await withIntegrity(record, ledgerPath))}\n`,
-      "utf8",
-    );
+    const chained = await withIntegrity(record, ledgerPath);
+    await appendFile(ledgerPath, `${JSON.stringify(chained)}\n`, "utf8");
+    // After the append, never before: a reader that sees the new anchor must
+    // find the record it names.
+    await writeAnchor(ledgerPath, chained.integrity.sequence, chained.integrity.hash);
   } catch (error) {
     if (error instanceof ShotokuError) throw error;
     throw new ShotokuError(

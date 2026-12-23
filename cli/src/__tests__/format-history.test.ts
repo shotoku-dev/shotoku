@@ -205,3 +205,21 @@ describe("formatDecision", () => {
     expect(out).toContain("shotoku approve dec_p1");
   });
 });
+
+describe("formatAnchorNotice", () => {
+  it("warns when a chained ledger has no anchor", async () => {
+    const { formatAnchorNotice } = await import("../format.js");
+    expect(
+      formatAnchorNotice({ recordCount: 5, legacyRecordCount: 0, headHash: "h", anchor: "missing" }),
+    ).toBe(
+      "⚠ No ledger anchor: deleted final records cannot be detected. It is recreated on the next decision.",
+    );
+  });
+
+  it("says nothing when the anchor is there, or the ledger is empty or all legacy", async () => {
+    const { formatAnchorNotice } = await import("../format.js");
+    expect(formatAnchorNotice({ recordCount: 5, legacyRecordCount: 0, headHash: "h", anchor: "signed" })).toBeUndefined();
+    expect(formatAnchorNotice({ recordCount: 0, legacyRecordCount: 0, headHash: "h", anchor: "missing" })).toBeUndefined();
+    expect(formatAnchorNotice({ recordCount: 3, legacyRecordCount: 3, headHash: "h", anchor: "missing" })).toBeUndefined();
+  });
+});

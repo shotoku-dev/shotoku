@@ -193,14 +193,19 @@ describe("torn writes are distinguished from real corruption", () => {
   });
 
   it("tolerates a truncated final line", async () => {
-    for (let n = 0; n < 3; n += 1) {
+    for (let n = 0; n < 2; n += 1) {
       await authorize(request(n), { policyPath, ledgerPath });
     }
+    // A writer moves the anchor only after its append completes, so a reader
+    // that sees a half-written line still sees the anchor from before it.
+    const anchorBefore = await readFile(`${ledgerPath}.anchor`, "utf8");
+    await authorize(request(2), { policyPath, ledgerPath });
 
     const raw = await readFile(ledgerPath, "utf8");
     const lines = raw.split("\n").filter(Boolean);
     const torn = lines.slice(0, -1).join("\n") + "\n" + lines.at(-1)!.slice(0, 40);
     await writeFile(ledgerPath, torn);
+    await writeFile(`${ledgerPath}.anchor`, anchorBefore);
 
     // The complete records are still readable; the partial tail is ignored.
     expect(await readDecisions(ledgerPath)).toHaveLength(2);
@@ -253,4 +258,26 @@ describe("a grant is redeemed exactly once under concurrency", () => {
     const report = await getLedgerIntegrity(ledgerPath);
     expect(report.recordCount).toBe(WRITERS + 2); // seed + approval + retries
   }, 30_000);
+});
+
+/**
+ * On Windows, a lockfile its holder has just deleted stays "delete pending"
+ * for a moment, and creating it again fails with EPERM rather than EEXIST.
+ * That is contention, not a permission problem: treating it as fatal made
+ * concurrent writers fail at random.
+ */
+describe("lockfile contention", () => {
+  it("treats EEXIST as contention everywhere", async () => {
+    const { isLockContention } = await import("../ledger.js");
+    expect(isLockContention("EEXIST", "linux")).toBe(true);
+    expect(isLockContention("EEXIST", "win32")).toBe(true);
+  });
+
+  it("treats EPERM and EACCES as contention on Windows only", async () => {
+    const { isLockContention } = await import("../ledger.js");
+    expect(isLockContention("EPERM", "win32")).toBe(true);
+    expect(isLockContention("EACCES", "win32")).toBe(true);
+    expect(isLockContention("EPERM", "linux")).toBe(false);
+    expect(isLockContention("ENOSPC", "win32")).toBe(false);
+  });
 });

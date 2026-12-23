@@ -385,6 +385,13 @@ export interface LedgerIntegrityReport {
   readonly recordCount: number;
   readonly legacyRecordCount: number;
   readonly headHash: string;
+
+  /**
+   * The ledger anchor (see anchor.ts): `missing` on ledgers not written since
+   * anchors existed, else whether it is HMAC-signed. A report is only produced
+   * when the ledger reaches its anchor; otherwise reading throws.
+   */
+  readonly anchor?: "missing" | "unsigned" | "signed";
 }
 
 export interface SignedSnapshotSignature {

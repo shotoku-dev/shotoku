@@ -2,6 +2,7 @@ import type {
   ApprovalEntry,
   AuthorizeResponse,
   AuthorizationStatus,
+  LedgerIntegrityReport,
   LedgerEntry,
 } from "@shotoku/core";
 import { stat } from "node:fs/promises";
@@ -290,4 +291,16 @@ function formatGrantExpiry(grant: OpenGrant, ttlSeconds: number): string {
 
   if (minutes >= 1) return `expires in ${minutes}m`;
   return `expires in ${Math.floor(remaining / 1_000)}s`;
+}
+
+/**
+ * A one-line warning for `shotoku history` when a chained ledger has no
+ * anchor. Deleting the anchor is the obvious way around truncation detection,
+ * so its absence is worth saying out loud. Ledgers not written since anchors
+ * existed get one on their next decision.
+ */
+export function formatAnchorNotice(report: LedgerIntegrityReport): string | undefined {
+  if (report.anchor !== "missing") return undefined;
+  if (report.recordCount === report.legacyRecordCount) return undefined;
+  return "⚠ No ledger anchor: deleted final records cannot be detected. It is recreated on the next decision.";
 }
