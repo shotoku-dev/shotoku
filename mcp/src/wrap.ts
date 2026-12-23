@@ -45,12 +45,16 @@ export interface WrapDecision {
   readonly decisionId: string;
   readonly reasons: readonly ReasonItem[];
   readonly explanation: Explanation;
+  /** Signed receipt, on approved calls when a receipt secret is configured. */
+  readonly receipt?: string;
 }
 
 export interface WrapAuthorizeOptions {
   readonly policyPath: string;
   readonly ledgerPath: string;
   readonly actor: string;
+  /** SHOTOKU_RECEIPT_SECRET: approved calls then carry a signed receipt. */
+  readonly receiptSecret?: string;
 }
 
 /**
@@ -96,7 +100,12 @@ export async function authorizeToolCall(
         ...(quote ? { amountSource: quote.source } : {}),
       },
     },
-    { policyPath: options.policyPath, ledgerPath: options.ledgerPath, arguments: args },
+    {
+      policyPath: options.policyPath,
+      ledgerPath: options.ledgerPath,
+      arguments: args,
+      ...(options.receiptSecret !== undefined ? { receiptSecret: options.receiptSecret } : {}),
+    },
   );
 
   return {
@@ -105,7 +114,25 @@ export async function authorizeToolCall(
     decisionId: response.decisionId,
     reasons: response.reasons,
     explanation: response.explanation,
+    ...(response.receipt !== undefined ? { receipt: response.receipt } : {}),
   };
+}
+
+/** `_meta` key of the receipt forwarded to the upstream server. */
+export const RECEIPT_META_KEY = "dev.shotoku/receipt";
+/** `_meta` key of the decision the receipt was issued for. */
+export const DECISION_META_KEY = "dev.shotoku/decision";
+
+/**
+ * What the upstream server is told about the decision, in the MCP request's
+ * `_meta`: the signed receipt and its decision. An upstream that holds the
+ * receipt secret can then refuse any call that did not come through Shotoku
+ * (`verifyReceipt()`), with no change to its tool schemas. Undefined when
+ * there is no receipt, so upstreams see exactly what they saw before.
+ */
+export function upstreamMeta(decision: WrapDecision): Record<string, string> | undefined {
+  if (decision.receipt === undefined) return undefined;
+  return { [DECISION_META_KEY]: decision.decisionId, [RECEIPT_META_KEY]: decision.receipt };
 }
 
 /**

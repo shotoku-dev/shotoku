@@ -193,9 +193,11 @@ export async function callUpstream(
   connection: UpstreamConnection,
   tool: string,
   args: Record<string, unknown>,
+  meta?: Record<string, string>,
 ): Promise<CallToolResult> {
   return (await connection.client.callTool({
     name: tool,
     arguments: args,
+    ...(meta !== undefined ? { _meta: meta } : {}),
   })) as CallToolResult;
 }

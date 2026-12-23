@@ -7,7 +7,9 @@ import {
   parseWrappedToolName,
   authorizeToolCall,
   blockedToolMessage,
+  upstreamMeta,
 } from "../wrap.js";
+import { callUpstream, type UpstreamConnection } from "../upstream.js";
 
 let policyPath: string;
 let ledgerPath: string;
@@ -241,5 +243,67 @@ defaultVerdict: denied
       { amount: 1, source: "pricer" },
     );
     expect(decision.status).toBe("pending_approval");
+  });
+});
+
+describe("receipts for wrapped calls", () => {
+  it("issues a signed receipt when a secret is configured", async () => {
+    const { verifyReceipt } = await import("@shotoku/core");
+    await writeFile(policyPath, "rules:\n  - resource: github__*\n    verdict: approved\n");
+
+    const decision = await authorizeToolCall("github", "create_issue", {}, {
+      ...options(),
+      receiptSecret: "test-secret",
+    });
+
+    expect(decision.receipt).toBeDefined();
+    const verified = verifyReceipt(decision.receipt ?? "", { secret: "test-secret" });
+    expect(verified.valid).toBe(true);
+    expect(verified.payload?.resource).toBe("github__create_issue");
+  });
+
+  it("issues none without a secret, and none for a blocked call", async () => {
+    await writeFile(policyPath, "rules:\n  - resource: github__*\n    verdict: pending_approval\n");
+    expect((await authorizeToolCall("github", "create_issue", {}, options())).receipt).toBeUndefined();
+    const blocked = await authorizeToolCall("github", "create_issue", {}, {
+      ...options(),
+      receiptSecret: "test-secret",
+    });
+    expect(blocked.receipt).toBeUndefined();
+  });
+
+  it("forwards the receipt to the upstream in the call's _meta", async () => {
+    const calls: unknown[] = [];
+    const connection = {
+      name: "demo-bank",
+      tools: [],
+      client: { callTool: async (params: unknown) => (calls.push(params), { content: [] }) },
+    } as unknown as UpstreamConnection;
+
+    await callUpstream(connection, "pay_invoice", { amount_eur: 10 }, upstreamMeta({
+      outcome: "pass",
+      status: "approved",
+      decisionId: "dec_abc",
+      reasons: [],
+      explanation: { summary: "ok" },
+      receipt: "rcpt.x.y",
+    }));
+
+    expect(calls[0]).toEqual({
+      name: "pay_invoice",
+      arguments: { amount_eur: 10 },
+      _meta: { "dev.shotoku/decision": "dec_abc", "dev.shotoku/receipt": "rcpt.x.y" },
+    });
+  });
+
+  it("sends no _meta when there is no receipt", async () => {
+    const calls: unknown[] = [];
+    const connection = {
+      name: "x",
+      tools: [],
+      client: { callTool: async (params: unknown) => (calls.push(params), { content: [] }) },
+    } as unknown as UpstreamConnection;
+    await callUpstream(connection, "t", {});
+    expect(calls[0]).toEqual({ name: "t", arguments: {} });
   });
 });

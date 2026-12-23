@@ -20,6 +20,7 @@ import { pricerFor } from "./pricing.js";
 import { prepareUpstreams } from "./paypal-credentials.js";
 import {
   authorizeToolCall,
+  upstreamMeta,
   blockedToolMessage,
   parseWrappedToolName,
   wrappedToolName,
@@ -27,6 +28,8 @@ import {
 
 const allowApprovals = process.env["SHOTOKU_MCP_ALLOW_APPROVALS"] === "1";
 
+// Read once: approved wrapped calls carry a signed receipt when it is set.
+const receiptSecret = process.env["SHOTOKU_RECEIPT_SECRET"];
 const config = await loadConfig();
 const upstreamConfigs = await prepareUpstreams(await loadUpstreamConfigs(), (message) =>
   process.stderr.write(`shotoku: ${message}\n`),
@@ -96,7 +99,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToo
       wrapped.server,
       wrapped.tool,
       args,
-      { policyPath: config.policyPath, ledgerPath: config.ledgerPath, actor },
+      {
+        policyPath: config.policyPath,
+        ledgerPath: config.ledgerPath,
+        actor,
+        ...(receiptSecret ? { receiptSecret } : {}),
+      },
       quote,
     );
 
@@ -107,7 +115,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToo
       };
     }
 
-    return callUpstream(upstream, wrapped.tool, args);
+    return callUpstream(upstream, wrapped.tool, args, upstreamMeta(decision));
   }
 
   return handleToolCall(name, args, actor);
