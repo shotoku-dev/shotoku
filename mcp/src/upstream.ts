@@ -13,6 +13,20 @@ export interface UpstreamServerConfig {
   readonly env?: Record<string, string>;
   /** Which pricer gives this server's tool calls an amount. See `pricing.ts`. */
   readonly pricing?: PricingKind;
+  /**
+   * Whether the server's tools send data out: `true` for all of them, a list
+   * for some, `false` for none. Unset, a tool's name decides (send, email,
+   * post…). Only used to warn when such a tool records no argument values.
+   */
+  readonly outbound?: boolean | readonly string[];
+}
+
+/** What the upstreams file says about one tool sending data out, if anything. */
+export function outboundMarker(config: UpstreamServerConfig, tool: string): boolean | undefined {
+  const outbound = config.outbound;
+  if (outbound === undefined) return undefined;
+  if (typeof outbound === "boolean") return outbound;
+  return outbound.includes(tool) ? true : undefined;
 }
 
 export interface UpstreamConnection {
@@ -77,6 +91,18 @@ export function parseUpstreamConfigs(raw: string): UpstreamParseResult {
           ),
         )
       : undefined;
+    const rawOutbound = value["outbound"];
+    const outbound =
+      typeof rawOutbound === "boolean" ||
+      (Array.isArray(rawOutbound) && rawOutbound.every((t) => typeof t === "string"))
+        ? (rawOutbound as boolean | string[])
+        : undefined;
+    if (rawOutbound !== undefined && outbound === undefined) {
+      problems.push(
+        `server "${name}": outbound must be true, false or a list of tool names; ignored`,
+      );
+    }
+
     // An unknown pricer is named, not fatal: the server is still wrapped, its
     // calls are just unpriced, so limited rules hold them for approval.
     const rawPricing = value["pricing"];
@@ -93,6 +119,7 @@ export function parseUpstreamConfigs(raw: string): UpstreamParseResult {
       ...(args ? { args } : {}),
       ...(env ? { env } : {}),
       ...(pricing ? { pricing } : {}),
+      ...(outbound !== undefined ? { outbound } : {}),
     });
   }
 

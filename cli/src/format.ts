@@ -6,6 +6,7 @@ import type {
   LedgerIntegrityReport,
   LedgerEntry,
   PolicyChangeEntry,
+  PolicyWarning,
 } from "@shotoku/core";
 import { stat } from "node:fs/promises";
 import {
@@ -138,6 +139,12 @@ function rejectionLine(rejection: ApprovalRejectedEntry): string {
     ? `not an approver${rejection.reason.slice(rejection.reason.indexOf(" (needs:"))}`
     : rejection.reason;
   return `⊘  REFUSED ANSWER  ${rejection.decisionId}  ${who} tried to ${verb}: ${why}  ${formatAge(rejection.timestamp)}`;
+}
+
+/** The policy warnings, as a footer; empty when there are none. */
+export function formatPolicyWarnings(warnings: readonly PolicyWarning[]): string {
+  if (warnings.length === 0) return "";
+  return ["⚠ Policy warnings:", ...warnings.map((w) => `  • ${w.text}`)].join("\n");
 }
 
 export function formatStatus(

@@ -20,7 +20,9 @@ import {
   callUpstream,
   connectUpstreams,
   loadUpstreamConfigs,
+  outboundMarker,
 } from "./upstream.js";
+import { policyWarnings, readPolicyFile } from "@shotoku/core";
 import { pricerFor } from "./pricing.js";
 import { prepareUpstreams } from "./paypal-credentials.js";
 import {
@@ -54,6 +56,27 @@ const pricerByName = new Map(
     return pricer ? [[c.name, pricer] as const] : [];
   }),
 );
+
+// Said once at startup, where agent hosts keep MCP logs: what the policy
+// allows that its author probably did not mean to. Never changes a verdict.
+const configByName = new Map(upstreamConfigs.map((c) => [c.name, c]));
+const loadedPolicy = await readPolicyFile(config.policyPath);
+if (loadedPolicy.policy) {
+  const upstreamTools = upstreams.flatMap((upstream) =>
+    upstream.tools.map((tool) => {
+      const marker = configByName.get(upstream.name)
+        ? outboundMarker(configByName.get(upstream.name)!, tool.name)
+        : undefined;
+      return {
+        resource: wrappedToolName(upstream.name, tool.name),
+        ...(marker !== undefined ? { outbound: marker } : {}),
+      };
+    }),
+  );
+  for (const warning of policyWarnings(loadedPolicy.policy, { upstreamTools })) {
+    process.stderr.write(`shotoku: warning: ${warning.text}\n`);
+  }
+}
 
 // Every upstream tool is re-exposed under "<server>__<tool>" and gated.
 const wrappedTools: Tool[] = upstreams.flatMap((upstream) =>

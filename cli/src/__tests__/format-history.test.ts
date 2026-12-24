@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { formatHistoryTable, formatStatus, formatDecision } from "../format.js";
+import {
+  formatDecision,
+  formatHistoryTable,
+  formatPolicyWarnings,
+  formatStatus,
+} from "../format.js";
 import type {
   ApprovalEntry,
   ApprovalRejectedEntry,
@@ -246,7 +251,7 @@ describe("policy changes and refused answers in history", () => {
     }).split("\n");
 
     expect(lines[0]).toContain("dec_a");
-    expect(lines[1]).toMatch(/^⟳  POLICY CHANGED  sha256:ab12ab12ab12 → sha256:cd34cd34cd34  .* ago$/);
+    expect(lines[1]).toMatch(/^⟳ {2}POLICY CHANGED {2}sha256:ab12ab12ab12 → sha256:cd34cd34cd34 {2}.* ago$/);
     expect(lines[2]).toContain("dec_b");
   });
 
@@ -254,7 +259,7 @@ describe("policy changes and refused answers in history", () => {
     const out = formatHistoryTable([makeEntry()], {
       policyChanges: [change(null, "2026-06-18T10:00:00.000Z")],
     });
-    expect(out.split("\n")[0]).toMatch(/^⟳  POLICY RECORDED  sha256:cd34cd34cd34  /);
+    expect(out.split("\n")[0]).toMatch(/^⟳ {2}POLICY RECORDED {2}sha256:cd34cd34cd34 {2}/);
   });
 
   it("shows an answer refused for its identity", () => {
@@ -279,5 +284,19 @@ describe("policy changes and refused answers in history", () => {
     );
     expect(out).toContain("  Policy:   sha256:cd34cd34cd34");
     expect(out).toContain("  Approvers: cfo, cli:ops@desk");
+  });
+});
+
+describe("formatPolicyWarnings", () => {
+  it("prints nothing without warnings", () => {
+    expect(formatPolicyWarnings([])).toBe("");
+  });
+
+  it("lists each warning under one heading", () => {
+    expect(
+      formatPolicyWarnings([
+        { code: "no_approvers", text: "rules[2] (notes__delete) can ask a human but has no approvers" },
+      ]),
+    ).toBe("⚠ Policy warnings:\n  • rules[2] (notes__delete) can ask a human but has no approvers");
   });
 });

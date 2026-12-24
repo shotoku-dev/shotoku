@@ -27,6 +27,8 @@ import {
   getApprovalRejections,
   getLedgerIntegrity,
   getPolicyChanges,
+  policyWarnings,
+  readPolicyFile,
   formatMoney,
   type AuthorizationStatus,
 } from "@shotoku/core";
@@ -37,6 +39,7 @@ import {
   formatError,
   formatHistoryTable,
   formatAnchorNotice,
+  formatPolicyWarnings,
   formatResponse,
   formatStatus,
   type HistoryOptions,
@@ -200,13 +203,17 @@ program
 program
   .command("status")
   .description("Show pending approvals and last decision")
+  .option("--policy <path>", "Path to policy file")
   .option("--ledger <path>", "Path to ledger file")
-  .action(async (opts: { ledger?: string }) => {
-    const { ledgerPath } = await resolveRuntimePaths(opts);
+  .action(async (opts: { policy?: string; ledger?: string }) => {
+    const { ledgerPath, policyPath } = await resolveRuntimePaths(opts);
     const entries = await readDecisions(ledgerPath);
     const approvals = await readApprovals(ledgerPath);
     const openGrants = await getOpenGrants(ledgerPath);
     console.log(formatStatus(entries, approvals, openGrants));
+    const loaded = await readPolicyFile(policyPath);
+    const warnings = formatPolicyWarnings(loaded.policy ? policyWarnings(loaded.policy) : []);
+    if (warnings) console.log(`\n${warnings}`);
   });
 
 program
@@ -444,6 +451,9 @@ program
     console.log(`  Ledger  ${ledgerPath}`);
     console.log(`  Policy  ${policyPath}`);
     console.log(`  Answers recorded as  ${identity}`);
+    const loaded = await readPolicyFile(policyPath);
+    const warnings = formatPolicyWarnings(loaded.policy ? policyWarnings(loaded.policy) : []);
+    if (warnings) console.log(warnings);
     console.log("Open the link above; the token in it is this session's only key. Ctrl+C to stop.");
     process.on("SIGINT", () => {
       void dashboard.close().then(() => {
