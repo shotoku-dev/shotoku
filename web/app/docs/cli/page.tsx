@@ -135,6 +135,33 @@ Ledger
 
       <hr style={S.divider} />
 
+      {/* doctor */}
+      <h2 style={S.h2} id="doctor">doctor</h2>
+      <CodeBlock lang="bash" code={`shotoku doctor [--policy <path>] [--ledger <path>] [--upstreams <path>]`} />
+      <p style={S.p}>
+        Says whether an agent with this terminal could get around Shotoku. Run it from the
+        agent&rsquo;s own terminal: the answer is about whoever runs it.
+      </p>
+      <CodeBlock
+        lang="text"
+        code={`✗ NOT ENFORCED  for an agent with a terminal running as you
+
+  ✗ Upstream keys  /Users/you/shotoku-home/upstreams.json
+      Readable: paypal (PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET)
+      The agent can call these servers itself, without asking Shotoku.
+  ✗ Ledger  /Users/you/shotoku-home/data/decisions.jsonl
+      Writable.
+      The agent can approve its own requests.`}
+      />
+      <p style={S.p}>
+        It finds the files in use from your Claude Desktop, Claude Code or Cursor config, opens each
+        one and closes it again. It prints the names of keys, never their values. A file it cannot
+        find makes the result <InlineCode>◷ INCOMPLETE</InlineCode>, not a pass; it exits{" "}
+        <InlineCode>0</InlineCode> only on <InlineCode>✓ OUT OF REACH</InlineCode>.
+      </p>
+
+      <hr style={S.divider} />
+
       {/* history */}
       <h2 style={S.h2}>history</h2>
       <CodeBlock lang="bash" code={`shotoku history [--actor <id>] [--since <window>] [--status <status>]`} />

@@ -43,4 +43,4 @@ The dashboard can approve spending, so:
 - Approve and Deny are only accepted from the dashboard's own page (`Origin`), so another site cannot post to it.
 - The page runs only its own scripts and cannot be framed.
 
-What this does not stop: a process running as your user that can read the terminal the token was printed in. An agent with shell access on your machine is such a process. For a separation it cannot cross, answer on another device with [`shotoku telegram`](phone-approvals.md), and run the agent without access to Shotoku's files.
+What this does not stop: a process running as your user that can read the terminal the token was printed in. An agent with shell access on your machine is such a process. For a separation it cannot cross, answer on another device with [`shotoku telegram`](phone-approvals.md), and run the agent without access to Shotoku's files. `shotoku doctor`, run from the agent's terminal, [checks that](mcp.md#if-your-agent-has-a-terminal).

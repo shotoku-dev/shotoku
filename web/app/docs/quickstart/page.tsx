@@ -114,7 +114,7 @@ export default function QuickstartPage() {
       <p style={S.p}>
         Shotoku has two halves. The MCP server is for your agent: it asks before it
         spends. The <InlineCode>shotoku</InlineCode> command is for you: it creates
-        the policy, and it is how you approve. The agent can never approve its own
+        the policy, and it is how you approve. The agent has no tool to approve its own
         requests, so you need both.
       </p>
 
@@ -297,12 +297,17 @@ then whether you may spend $12 on vendor-xyz.com.`}
         </li>
       </ul>
 
-      <Step title="Make it unavoidable" />
+      <Step title="Check every call" />
       <p style={S.p}>
         So far the agent asks because you told it to. Nothing stops it from skipping
-        the question. To make Shotoku a gate the agent cannot go around, put your
-        other MCP servers behind it. The agent then reaches their tools only through
-        Shotoku, and every call is checked against the policy first.
+        the question. To check every MCP call whether it asks or not, put your other
+        MCP servers behind Shotoku. The agent then reaches their tools over MCP only
+        through Shotoku, and every call is checked against the policy first.
+      </p>
+      <p style={S.p}>
+        An agent with a terminal has other ways around. Run{" "}
+        <InlineCode>shotoku doctor</InlineCode> from its terminal to see them, and read{" "}
+        <Link href="/docs/mcp#terminal">If your agent has a terminal</Link>.
       </p>
       <p style={S.p}>
         <Link href="/docs/mcp">MCP server</Link> covers the setup.{" "}

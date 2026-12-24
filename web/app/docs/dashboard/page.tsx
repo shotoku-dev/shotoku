@@ -91,7 +91,8 @@ Open the link above; the token in it is this session's only key. Ctrl+C to stop.
       <p style={S.p}>
         What this does not stop: a process running as your user that can read the terminal the token was
         printed in. For a separation an agent cannot cross, answer on another device with{" "}
-        <a href="/docs/phone" style={LINK}>phone approvals</a>.
+        <a href="/docs/phone" style={LINK}>phone approvals</a>, and run the agent without access to Shotoku&apos;s
+        files. <InlineCode>shotoku doctor</InlineCode>, run from the agent&apos;s terminal, checks that.
       </p>
     </div>
   );

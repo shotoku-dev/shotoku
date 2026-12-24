@@ -5,8 +5,7 @@ All notable changes to the published packages. Versions are per package:
 
 ## Unreleased
 
-Proposed: `shotoku-mcp` 0.4.0, `@shotoku/core` 0.4.2 (one new export). The
-CLI does not change in this batch.
+Proposed: `shotoku-mcp` 0.4.0, `@shotoku/core` 0.4.2, `shotoku-cli` 0.4.0.
 
 Fixes from a simulated accounts-payable company run against Shotoku with real
 AI agents (finding numbers are the simulation's).
@@ -33,6 +32,24 @@ AI agents (finding numbers are the simulation's).
 ### Added
 
 - `readPolicyFile()`: reads and validates a policy without throwing. (core)
+- **`shotoku doctor`** says whether an agent with a terminal could get around
+  Shotoku. Run from the agent's terminal, it tries to read the upstream keys
+  and to write the policy and the ledger that the Claude Desktop, Claude Code
+  or Cursor config points at, and looks for Shotoku's own secrets. It changes
+  no file, prints no secret value, and exits `0` only when everything is out
+  of reach. (cli)
+
+### Fixed
+
+- Naming a policy or ledger inside a folder this user may not open no longer
+  fails with a raw `EPERM`/`EACCES` before the file is even tried. (core)
+
+### Docs
+
+- Wrapping was described as a gate the agent cannot go around, and approvals
+  as out of its reach. Both hold over MCP only: an agent that can run commands
+  as your OS user can read the upstream keys, edit the policy and approve its
+  own requests. The docs and the site now say so, and what helps.
 
 ## v0.4.1 — 2026-12-23
 

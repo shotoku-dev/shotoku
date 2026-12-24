@@ -62,7 +62,7 @@ shotoku init
 
 **Claude Desktop:** `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows. Restart the app afterwards.
 
-That config gives you *advisory* mode: the agent calls `authorize_action` when it decides to. To make the gate unavoidable, add `SHOTOKU_MCP_UPSTREAMS` — see [Gating other MCP servers](#gating-other-mcp-servers). With wrapping on, the tools below are no longer listed: the agent sees only the wrapped tools.
+That config gives you *advisory* mode: the agent calls `authorize_action` when it decides to. To check every MCP call whether the agent asks or not, add `SHOTOKU_MCP_UPSTREAMS` — see [Gating other MCP servers](#gating-other-mcp-servers). With wrapping on, the tools below are no longer listed: the agent sees only the wrapped tools.
 
 ---
 
@@ -204,7 +204,7 @@ Or if your policy requires approval:
 
 Everything above assumes the agent *chooses* to ask Shotoku. It can also decline to ask.
 
-Wrapping removes that choice. Shotoku connects to your other MCP servers, re-exposes their tools as its own, and gates every call. The agent talks to Shotoku and nothing else — it never sees the servers behind it.
+Wrapping removes that choice for MCP tools. Shotoku connects to your other MCP servers, re-exposes their tools as its own, and gates every call. Over MCP, the agent talks to Shotoku and never sees the servers behind it. An agent that also has a terminal has other ways to reach them: see [If your agent has a terminal](#if-your-agent-has-a-terminal).
 
 ```
 before          agent ──────────────────────► obsidian
@@ -357,7 +357,7 @@ With `SHOTOKU_RECEIPT_SECRET` set, every approved wrapped call carries a signed 
 }
 ```
 
-An upstream you control (your own `demo-bank`, say) can check it with `verifyReceipt()` from `@shotoku/core` and the same secret before moving money: resource, amount, currency, counterparty and expiry are all in it. A call that did not come through Shotoku has no valid receipt. Without the secret, nothing is sent and upstreams see exactly what they saw before.
+An upstream you control (your own `demo-bank`, say) can check it with `verifyReceipt()` from `@shotoku/core` and the same secret before moving money: resource, amount, currency, counterparty and expiry are all in it. A call that did not come through Shotoku has no valid receipt, as long as the agent cannot read the secret: anyone who holds it can sign one. Without the secret, nothing is sent and upstreams see exactly what they saw before.
 
 ### What the agent sees when a call does not go through
 
@@ -395,11 +395,53 @@ Two exceptions. The values of arguments a policy lists under `show` are recorded
 
 ---
 
+## If your agent has a terminal
+
+Wrapping closes the routes that go through MCP, and only those. Your agent host starts `shotoku-mcp` as your OS user, so an agent that can run commands as that user can open every file Shotoku can:
+
+| What it can do | What that gives it |
+|---|---|
+| Read the upstreams file | The keys. It calls the servers itself, and nothing is recorded |
+| Run `shotoku approve`, or write the ledger | Approval of its own requests, recorded under any `via` it likes |
+| Edit `policy.yaml` | Its own limits |
+| Read `SHOTOKU_RECEIPT_SECRET` in the host config | Receipts it signs itself |
+
+An agent whose only tools are MCP tools behind Shotoku is held to your policy. An agent with a terminal, or with tools that read and write your files, is asked to respect it.
+
+To see which one you have, run this **from the agent's own terminal**:
+
+```bash
+shotoku doctor
+```
+
+```
+✗ NOT ENFORCED  for an agent with a terminal running as you
+
+  ✗ Upstream keys  /Users/you/shotoku-home/upstreams.json
+      Readable: paypal (PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET)
+      The agent can call these servers itself, without asking Shotoku.
+  ✗ Policy  /Users/you/shotoku-home/policy.yaml
+      Writable.
+      The agent can change its own limits.
+```
+
+It finds the Shotoku server in your Claude Desktop, Claude Code or Cursor config and tries to open the files that server uses, along with the ones your shell points at. It leaves every file as it was, and prints the names of keys, never their values. It exits `0` only when everything it looked for is out of reach; a file it cannot find counts as unknown, not as safe. `--policy`, `--ledger` and `--upstreams` name the files yourself.
+
+What helps:
+
+- **Give an agent that spends money no terminal and no file tools.** This is the setup wrapping is strongest in.
+- **If it needs a terminal, sandbox it** so its commands cannot open Shotoku's folder or your host config. Claude Code [has a sandbox](https://code.claude.com/docs/en/sandboxing) on macOS, Linux and WSL2, not on native Windows.
+- **Keep Shotoku's secrets out of your user-wide environment.** Every agent you start inherits it.
+
+What Shotoku cannot help with: another copy of a key (a `.env` file, a logged-in browser), an agent with admin rights, and anything that needs no key. Gating an Obsidian server does not stop a terminal from deleting the notes themselves.
+
+---
+
 ## Approvals happen out-of-band
 
 `approve_decision` and `deny_decision` exist, but a default install does not expose them, and calling one is refused outright. An agent that can approve its own pending decisions has not been gated at all — it has been given a form to fill in.
 
-So approval happens somewhere the agent cannot reach:
+So approval happens outside MCP, where the agent has no tool for it:
 
 ```bash
 shotoku status
@@ -407,6 +449,8 @@ shotoku approve dec_abc123
 ```
 
 or in the TUI (`shotoku tui`), or the dashboard (`shotoku ui`, see [Dashboard](dashboard.md)), or with a tap on your phone (`shotoku telegram`, see [Approve from your phone](phone-approvals.md)).
+
+An agent with a terminal can run `shotoku approve` too. `shotoku doctor` tells you whether yours can: see [If your agent has a terminal](#if-your-agent-has-a-terminal).
 
 `SHOTOKU_MCP_ALLOW_APPROVALS=1` lifts the restriction. It is meant for a human driving the server directly, and it removes the separation the product exists to provide.
 

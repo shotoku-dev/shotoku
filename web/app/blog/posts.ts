@@ -20,7 +20,7 @@ export const POSTS: readonly BlogPost[] = [
     slug: "require-human-approval-mcp-tool-calls",
     title: "How to require human approval before an MCP tool call",
     description:
-      "Three ways to put a human in front of MCP tools, which one an agent can't skip, and a tested setup for Claude Desktop and other MCP hosts.",
+      "Three ways to put a human in front of MCP tools, which one an agent can't skip over MCP, and a tested setup for Claude Desktop and other MCP hosts.",
     publishedAt: "2026-11-06",
     updatedAt: "2026-11-06",
   },

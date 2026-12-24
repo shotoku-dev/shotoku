@@ -159,7 +159,8 @@ async function handleConnect(
  * Create the Shotoku enforcement gateway: a local forward proxy that routes
  * every agent request through `authorize()` before it leaves the machine.
  * Approved → forwarded; denied/pending → refused with a `403` and the decision
- * ID. The agent cannot bypass a denial, because it never reaches the network.
+ * ID. This holds for traffic sent through the proxy. An agent that can open its
+ * own connection, by ignoring HTTP_PROXY for instance, does not go through it.
  */
 export function createGatewayServer(config: GatewayConfig): http.Server {
   const server = http.createServer((req, res) => {

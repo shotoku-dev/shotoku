@@ -18,7 +18,8 @@ export function localVia(
   return `${surface}:${clean(who.username)}@${clean(who.hostname)}`;
 }
 
-function currentIdentity(): { readonly username: string; readonly hostname: string } {
+/** The OS user and machine this process runs as. Empty username if the OS has no name for it. */
+export function currentIdentity(): { readonly username: string; readonly hostname: string } {
   let username = "";
   try {
     username = userInfo().username;

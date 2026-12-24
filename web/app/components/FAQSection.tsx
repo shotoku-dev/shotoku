@@ -24,11 +24,11 @@ const FAQ: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: "What stops an agent from bypassing Shotoku entirely?",
-    a: "Put Shotoku in the path. In MCP wrapping mode, Shotoku sits in front of the agent's other MCP servers, PayPal's included, so every tool call is decided before it reaches them and the agent has no other route through the protocol. Elsewhere, signed receipts: every approved decision carries a short-lived token that your payment proxy or CI verifies before executing. Shotoku still never touches your funds.",
+    a: "It depends on what else the agent can do. In MCP wrapping mode, Shotoku sits in front of the agent's other MCP servers, PayPal's included, so an agent whose only tools are MCP tools has no other route. An agent that also has a terminal can read the keys or approve its own requests, and Shotoku cannot stop that from the inside. Run shotoku doctor from the agent's terminal to see what it can reach. Where you control the payment side, signed receipts help: your payment proxy or CI refuses any call without a valid one.",
   },
   {
     q: "Does Shotoku touch my money or keys?",
-    a: "Never. Shotoku holds no funds, stores no credentials or private keys, and never signs or settles a payment. It only decides whether a spend is allowed and records that decision — your agent's own wallet or payment rail does the executing.",
+    a: "Not your money: Shotoku holds no funds, stores no private keys, and never signs or settles a payment. Your agent's own wallet or payment rail does that. If you put MCP servers behind Shotoku, it reads their API keys from a file you write on your machine, to start those servers. It makes no other copy, and there is no Shotoku server to send them to.",
   },
   {
     q: "Isn't this just a logger with extra steps?",

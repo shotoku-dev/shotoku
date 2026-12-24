@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { mkdtemp, mkdir, writeFile, symlink } from "node:fs/promises";
-import { tmpdir, platform } from "node:os";
+import { execFileSync } from "node:child_process";
+import { chmod, mkdtemp, mkdir, writeFile, symlink } from "node:fs/promises";
+import { tmpdir, platform, userInfo } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { canonicalizePath, canonicalizeLedgerPath, isSameLedger } from "../paths.js";
 import { authorize } from "../authorize.js";
@@ -46,6 +47,29 @@ describe("canonicalizePath", () => {
     const after = await canonicalizePath(path);
 
     expect(after).toBe(before);
+  });
+
+  /**
+   * An agent kept out of Shotoku's folder is the setup `shotoku doctor` looks
+   * for. Naming a file in there must work; only opening it may fail.
+   */
+  it.skipIf(process.getuid?.() === 0)("names a file in a folder this user cannot open", async () => {
+    const locked = join(dir, "locked");
+    await mkdir(join(locked, "data"), { recursive: true });
+    const path = join(locked, "data", "decisions.jsonl");
+    await writeFile(path, "", "utf8");
+    const expected = await canonicalizePath(path);
+
+    const user = userInfo().username;
+    const windows = platform() === "win32";
+    if (windows) execFileSync("icacls", [locked, "/deny", `${user}:(OI)(CI)F`], { stdio: "ignore" });
+    else await chmod(locked, 0o000);
+    try {
+      expect(await canonicalizePath(path)).toBe(expected);
+    } finally {
+      if (windows) execFileSync("icacls", [locked, "/remove:d", user], { stdio: "ignore" });
+      else await chmod(locked, 0o700);
+    }
   });
 });
 

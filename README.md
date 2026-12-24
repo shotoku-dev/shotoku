@@ -10,7 +10,7 @@
 
 [![Shotoku and PayPal: an AI support agent's refund is held for a human](https://img.youtube.com/vi/OfXpXQCjEnA/maxresdefault.jpg)](https://www.youtube.com/watch?v=OfXpXQCjEnA)
 
-Shotoku lets AI agents spend money safely — budgets, human approvals, and a tamper-evident audit trail, enforced deterministically on your machine **before** the payment happens. No cloud. No custody. Never holds funds or keys.
+Shotoku lets AI agents spend money safely — budgets, human approvals, and a tamper-evident audit trail, enforced deterministically on your machine **before** the payment happens. No cloud. No custody. Never holds funds or wallet keys.
 
 The same engine authorizes any agent action — the request model is rail-agnostic (x402, MCP, API, code). Spending is where the pain is sharpest today, so that's where it starts.
 
@@ -53,7 +53,7 @@ flowchart LR
 
 What makes this hold up against a real agent:
 
-- **The agent cannot skip it.** Shotoku is the only MCP server the agent sees. PayPal's server runs behind it, so there is no un-gated path to `create_refund`.
+- **The agent cannot skip it.** Shotoku's tools are the only ones the demo approves for it, and the only MCP server it sees is Shotoku. PayPal's server runs behind it, so there is no un-gated path to `create_refund`.
 - **It prices what PayPal will actually do.** `create_refund` with no amount refunds the whole capture, so the cheapest-looking call is the most expensive one. Shotoku looks the capture up and prices the call at the full $480 before deciding.
 - **The agent cannot approve itself.** Approval tools are not exposed over MCP and are refused if called. An approval lets through one identical retry: same agent, same tool, same arguments, same amount, within 15 minutes.
 - **It never guesses.** No policy, an unreadable ledger, or an amount it cannot determine all end the same way: the agent is not approved.
@@ -189,6 +189,7 @@ shotoku decision dec_063a20380ba7    # full detail for one decision
 shotoku approve dec_063a20380ba7     # approve a pending decision
 shotoku ui                           # local dashboard: approvals, budgets, history
 shotoku telegram                     # approve or deny from your phone
+shotoku doctor                       # can an agent with this terminal get around Shotoku?
 ```
 
 See the [Quickstart guide](docs/guides/quickstart.md) for the full five-minute tour.
@@ -243,7 +244,7 @@ shotoku snapshot verify --snapshot shotoku.snapshot.json
 
 Shotoku does not store the snapshot secret. Provide it through your environment or secret manager.
 
-**Signed receipts** make approvals enforceable: with `SHOTOKU_RECEIPT_SECRET` set, every approved decision carries a compact HMAC-signed token (decision ID, actor, action, resource, amount, 5-minute expiry). Downstream infrastructure — a payment proxy, a CI job — verifies it before executing, so an agent cannot skip the check:
+**Signed receipts** make approvals enforceable: with `SHOTOKU_RECEIPT_SECRET` set, every approved decision carries a compact HMAC-signed token (decision ID, actor, action, resource, amount, 5-minute expiry). Downstream infrastructure — a payment proxy, a CI job — verifies it before executing, so an agent that cannot read the secret cannot skip the check:
 
 ```bash
 export SHOTOKU_RECEIPT_SECRET="use-a-long-local-secret"
@@ -263,15 +264,25 @@ A pending decision waits for a human. Every channel does the same thing, and the
 - **Dashboard** — `shotoku ui` serves a local page on 127.0.0.1: pending approvals with Approve and Deny, budgets against limits, the full history, and whether the ledger's hash chain still verifies. See [Dashboard](docs/guides/dashboard.md).
 - **Phone** — `shotoku telegram` sends each pending decision to your Telegram with two buttons. Only your taps count, and nothing listens on your machine. See [Approve from your phone](docs/guides/phone-approvals.md).
 
-An agent cannot approve its own decisions: the MCP server does not expose the approval tools and refuses them if called.
+An agent cannot approve its own decisions over MCP: the server does not expose the approval tools and refuses them if called. An agent with a terminal could still run `shotoku approve`; see [below](#if-your-agent-has-a-terminal).
 
 ## Use with AI agents (MCP)
 
 Shotoku ships an MCP server (`shotoku-mcp`) for any MCP-compatible agent. It works two ways.
 
-**Wrapping**, the one that cannot be skipped: list the MCP servers your agent uses, and Shotoku sits in front of them. Each tool is exposed as `<server>__<tool>` and every call is decided by your policy before it is forwarded. With a pricer, the call gets the amount it sends out of the account, so limits and budgets apply to tools that move money. `"pricing": "paypal"` prices PayPal's own MCP server (`@paypal/mcp`) and mints its access token from your app credentials at startup.
+**Wrapping**, which checks every MCP call whether the agent asks or not: list the MCP servers your agent uses, and Shotoku sits in front of them. Each tool is exposed as `<server>__<tool>` and every call is decided by your policy before it is forwarded. With a pricer, the call gets the amount it sends out of the account, so limits and budgets apply to tools that move money. `"pricing": "paypal"` prices PayPal's own MCP server (`@paypal/mcp`) and mints its access token from your app credentials at startup.
 
 **Advisory**: the agent calls `authorize_action` itself before it acts, and `get_decision` / `get_pending_approvals` to follow up. Useful for agents you write yourself; an agent can forget to ask, which wrapping rules out. With wrapping on, these tools are not listed: the wrapped tools are already checked, and the agent calls them directly.
+
+### If your agent has a terminal
+
+An agent whose only tools are wrapped MCP tools is held to your policy. An agent that can also run commands as your OS user can read the keys, edit the policy and approve its own requests, and nothing inside Shotoku can prevent that. Check yours, from its own terminal:
+
+```bash
+shotoku doctor
+```
+
+It says what is within the agent's reach and changes no file. [What to do about it](docs/guides/mcp.md#if-your-agent-has-a-terminal).
 
 See the [MCP integration guide](docs/guides/mcp.md).
 

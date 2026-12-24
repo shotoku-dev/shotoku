@@ -98,7 +98,7 @@ export default function DefinitionPost() {
       <h3 style={S.h3}>Do spend controls need to hold my money?</h3>
       <p style={S.p}>
         No. A decision only needs the amount, the recipient and the agent. Shotoku, for example, never holds
-        funds or keys.
+        funds or wallet keys.
       </p>
       <h3 style={S.h3}>What is Shotoku?</h3>
       <p style={S.p}>

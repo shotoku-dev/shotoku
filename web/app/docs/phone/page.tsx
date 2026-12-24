@@ -96,7 +96,14 @@ shotoku telegram`}
         <strong>It is not a sandbox.</strong> It puts your answer on another device, so an agent can no longer
         reach the approval through the terminal you are watching. A process running as your user can still run{" "}
         <InlineCode>shotoku approve</InlineCode> or write the ledger. Real separation means the agent runs
-        without access to Shotoku&apos;s files.
+        without access to Shotoku&apos;s files. <InlineCode>shotoku doctor</InlineCode>, run from the agent&apos;s
+        terminal, tells you whether it has any.
+      </p>
+      <p style={S.p}>
+        <strong>Keep the bot token away from the agent.</strong> With it, an agent cannot press a button for you,
+        but it can rewrite the message above the button. Set the token in the terminal that runs{" "}
+        <InlineCode>shotoku telegram</InlineCode>, not in your user-wide environment, which every agent you start
+        inherits.
       </p>
       <p style={S.p}>
         <strong>The notification goes through Telegram.</strong> The decision is made on your machine and does

@@ -38,21 +38,21 @@ export default function McpPage() {
       <h1 style={S.h1}>MCP server</h1>
       <p style={S.lead}>
         Put Shotoku between your agent and the tools it can reach, so every call is
-        checked against your policy before it runs — and the agent cannot opt out.
+        checked against your policy before it runs, whether the agent asks or not.
       </p>
 
       {/* Two modes */}
       <h2 style={S.h2}>Two ways to use it</h2>
       <p style={S.p}>
         Decide this first. It changes the whole setup, and only one of the two is
-        actually enforcement.
+        checked on every call.
       </p>
       <Table
         headers={["", "Wrapping", "Advisory"]}
         rows={[
           ["What it does", "Shotoku re-exposes your other MCP servers and gates every call", <>The agent calls <InlineCode>authorize_action</InlineCode> when it decides to</>],
-          ["Can the agent skip it", <><strong>No</strong> — it has no other route to the tools</>, <><strong>Yes</strong> — nothing compels the call</>],
-          ["What it is good for", "Real enforcement over existing MCP servers", "Actions with no MCP server behind them: purchases, your own API calls, code execution"],
+          ["Can the agent skip it", <><strong>Not over MCP</strong> — it has no other MCP route to the tools. <a href="#terminal" style={{ color: "#DB0028", textDecoration: "none" }}>With a terminal, yes</a></>, <><strong>Yes</strong> — nothing compels the call</>],
+          ["What it is good for", "Existing MCP servers, for an agent whose only tools are MCP tools", "Actions with no MCP server behind them: purchases, your own API calls, code execution"],
           ["Setup", <>Set <InlineCode>SHOTOKU_MCP_UPSTREAMS</InlineCode> and move your servers behind Shotoku</>, "Add Shotoku alongside your other servers"],
         ]}
       />
@@ -364,10 +364,48 @@ defaultVerdict: pending_approval`}
 
       <hr style={S.divider} />
 
+      {/* Agents with a terminal */}
+      <h2 style={S.h2} id="terminal">If your agent has a terminal</h2>
+      <p style={S.p}>
+        Wrapping closes the routes that go through MCP, and only those. Your agent host starts{" "}
+        <InlineCode>shotoku-mcp</InlineCode> as your OS user, so an agent that can run commands as
+        that user can open every file Shotoku can.
+      </p>
+      <Table
+        headers={["What it can do", "What that gives it"]}
+        rows={[
+          ["Read the upstreams file", "The keys. It calls the servers itself, and nothing is recorded."],
+          ["Run shotoku approve, or write the ledger", "Approval of its own requests."],
+          ["Edit policy.yaml", "Its own limits."],
+          ["Read SHOTOKU_RECEIPT_SECRET in the host config", "Receipts it signs itself."],
+        ]}
+      />
+      <p style={S.p}>
+        An agent whose only tools are MCP tools behind Shotoku is held to your policy. An agent with
+        a terminal, or with tools that read and write your files, is asked to respect it. To see which
+        one you have, run this <strong>from the agent&rsquo;s own terminal</strong>:
+      </p>
+      <CodeBlock lang="bash" code={`shotoku doctor`} />
+      <p style={S.p}>
+        It tries to open the files your Shotoku server uses, leaves them as they were, and prints the
+        names of keys, never their values. See <a href="/docs/cli#doctor" style={{ color: "#DB0028", textDecoration: "none" }}>doctor</a>. Then:
+      </p>
+      <ul style={S.ul}>
+        <li style={S.li}>Give an agent that spends money no terminal and no file tools. Wrapping is strongest there.</li>
+        <li style={S.li}>If it needs a terminal, sandbox it so its commands cannot open Shotoku&rsquo;s folder or your host config.</li>
+        <li style={S.li}>Keep Shotoku&rsquo;s secrets out of your user-wide environment. Every agent you start inherits it.</li>
+      </ul>
+      <p style={S.p}>
+        Shotoku cannot help with another copy of a key (a <InlineCode>.env</InlineCode> file, a
+        logged-in browser), an agent with admin rights, or anything that needs no key.
+      </p>
+
+      <hr style={S.divider} />
+
       {/* Approvals */}
       <h2 style={S.h2} id="approvals">Approving what the agent asked for</h2>
       <p style={S.p}>
-        Approval happens where the agent cannot reach it — your terminal:
+        Approval happens outside MCP, where the agent has no tool for it. In your terminal:
       </p>
       <CodeBlock
         lang="bash"

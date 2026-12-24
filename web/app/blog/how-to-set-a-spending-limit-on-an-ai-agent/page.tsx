@@ -122,7 +122,7 @@ await callTheApi();`}
       </p>
       <h3 style={S.h3}>Does this send my spending data anywhere?</h3>
       <p style={S.p}>
-        No. The policy and the decision record are local files, and Shotoku holds no funds or keys. It
+        No. The policy and the decision record are local files, and Shotoku holds no funds or wallet keys. It
         makes the decision and your code makes the payment.
       </p>
 

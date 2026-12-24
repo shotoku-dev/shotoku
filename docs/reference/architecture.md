@@ -420,6 +420,16 @@ Shows all unresolved `pending_approval` decisions with actor, resource, amount, 
 
 Full detail for a single decision: all request fields, all reasons, timestamp. If a resolution exists, shows the verdict and approval ID. If pending, shows the `shotoku approve <id>` hint.
 
+**`shotoku doctor`**
+
+```
+--policy <path>
+--ledger <path>
+--upstreams <path>
+```
+
+Reports whether the user running it can read the upstream keys, write the policy or the ledger, or see Shotoku's secrets in the environment and the host config. Finds the files in use from the Claude Desktop, Claude Code and Cursor configs (`cli/src/doctor/hosts.ts`), then opens each one and closes it again (`access.ts`): `fs.access()` ignores ACLs on Windows. Secret names are reported, never values. Verdicts: `✗ NOT ENFORCED`, `◷ INCOMPLETE` (a file was not found) and `✓ OUT OF REACH`; only the last exits `0`.
+
 **`shotoku approve <id>` / `shotoku deny <id>`**
 
 Calls `approve()` or `deny()` from core. Enforces the three pre-conditions (exists, is pending, not already resolved). On success: `✓ Approved. Recorded as apr_xxx.`
@@ -492,7 +502,9 @@ Paths are resolved relative to the config file's directory. Absolute paths are a
 
 **No sub-execution visibility.** Shotoku authorizes the declared action. If an agent requests `execute_code` authorization and runs a script that then sends email, Shotoku does not see that secondary action. Nested authorization (the script itself calling `authorize()` before sending email) is the only way to enforce sub-action policy without a sandbox runtime. This is an intentional design constraint, not an oversight — enforcing sub-execution requires OS-level interception and is out of scope for v1.
 
-**Honor-system by design.** Shotoku does not intercept syscalls, wrap process environments, or proxy HTTP traffic. An agent that calls `authorize()` and then ignores the decision is not stopped. The ledger records the decision regardless of what the agent actually does. The model assumes cooperative agents — developers instrument their own agent code to call `authorize()` before acting.
+**Shotoku decides; it does not contain the agent.** It does not intercept syscalls or sandbox a process. An agent that calls `authorize()` and then ignores the decision is not stopped. Wrapping (`shotoku-mcp`) goes further: the call is forwarded only when approved, so an agent whose only tools are wrapped MCP tools cannot get past a denial.
+
+**Same OS user, same powers.** The agent host starts `shotoku-mcp` as the user the agent runs as. If that agent can run commands, it can read the upstream keys, edit the policy and write approvals to the ledger, and no check inside Shotoku can prevent it. Hash chaining makes edits to past records evident; it does not tell a forged approval from a real one. `shotoku doctor` reports what is within reach. See [If your agent has a terminal](../guides/mcp.md#if-your-agent-has-a-terminal).
 
 **Policy is re-read on every call.** `loadPolicy()` reads and parses `policy.yaml` on each `authorize()` invocation. There is no caching. Policy changes take effect on the next call with no restart required. This trades a small I/O cost for operational simplicity.
 

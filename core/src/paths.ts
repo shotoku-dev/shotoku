@@ -19,6 +19,12 @@ import { ShotokuError, errorCode, errorMessage } from "./errors.js";
  */
 
 /**
+ * Not there yet, or in a folder this user may not open. Either way the path can
+ * still be named; whoever goes on to open it gets the real error.
+ */
+const UNRESOLVABLE: ReadonlySet<string | undefined> = new Set(["ENOENT", "EACCES", "EPERM"]);
+
+/**
  * Resolves a path to a single canonical absolute form.
  *
  * `realpath` cannot be used directly: it throws ENOENT for a file that does not
@@ -44,7 +50,7 @@ export async function canonicalizePath(path: string): Promise<string> {
       if (missing.length === 0) return real;
       return resolve(real, ...missing.slice().reverse());
     } catch (error) {
-      if (errorCode(error) !== "ENOENT") throw error;
+      if (!UNRESOLVABLE.has(errorCode(error))) throw error;
     }
 
     const parent = dirname(current);

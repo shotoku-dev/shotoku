@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { Command } from "commander";
@@ -43,6 +44,8 @@ import {
 import { runInit } from "./init.js";
 import { DEMO_SCENARIO_NAMES, isDemoScenario, runDemo } from "./demo.js";
 import { explainRuntimePaths, resolveRuntimePaths } from "./config.js";
+import { runDoctor, verdictOf } from "./doctor/check.js";
+import { formatDoctor } from "./doctor/format.js";
 import { createTelegramClient } from "./telegram/api.js";
 import { telegramConfigFromEnv } from "./telegram/config.js";
 import { runTelegram } from "./telegram/run.js";
@@ -207,6 +210,24 @@ program
   .action(async (opts: { policy?: string; ledger?: string; config?: string }) => {
     const paths = await explainRuntimePaths(opts);
     console.log(await formatWhere(paths, process.cwd()));
+  });
+
+program
+  .command("doctor")
+  .description("Check whether an agent with this terminal could get around Shotoku")
+  .option("--policy <path>", "Path to policy file")
+  .option("--ledger <path>", "Path to ledger file")
+  .option("--upstreams <path>", "Path to the upstream servers file")
+  .action(async (opts: { policy?: string; ledger?: string; upstreams?: string }) => {
+    const report = await runDoctor({
+      ...opts,
+      home: homedir(),
+      cwd: process.cwd(),
+      env: process.env,
+    });
+    console.log(formatDoctor(report));
+    // Only a full pass exits 0, so a script cannot mistake "could not tell" for one.
+    if (verdictOf(report) !== "out_of_reach") process.exitCode = 1;
   });
 
 program
