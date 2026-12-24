@@ -28,6 +28,8 @@ import {
   getLedgerIntegrity,
   getPolicyChanges,
   waitForAnswer,
+  configuredClockFile,
+  currentTime,
   policyWarnings,
   readPolicyFile,
   formatMoney,
@@ -227,6 +229,10 @@ program
   .action(async (opts: { policy?: string; ledger?: string; config?: string }) => {
     const paths = await explainRuntimePaths(opts);
     console.log(await formatWhere(paths, process.cwd()));
+    const clockFile = configuredClockFile();
+    if (clockFile) {
+      console.log(`\n⚠ Simulated time from ${clockFile} (SHOTOKU_CLOCK_FILE): it is ${currentTime().toISOString()} for Shotoku.`);
+    }
   });
 
 program
@@ -501,7 +507,7 @@ program
       url: opts.webhook,
       ledgerPath,
       policyPath,
-      since: new Date(),
+      since: currentTime(),
       log: (line) => console.log(line),
       ...(secret ? { secret } : {}),
     });

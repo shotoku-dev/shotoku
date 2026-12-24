@@ -20,7 +20,8 @@ import {
 import { policyFingerprint } from "./fingerprint.js";
 import { buildExplanation } from "./explain.js";
 import { createReceipt } from "./receipt.js";
-import { ShotokuError, errorCode, errorMessage } from "./errors.js";
+import { ShotokuError, errorCode, errorMessage, toUserSafeMessage } from "./errors.js";
+import { currentTime, type Clock } from "./clock.js";
 import {
   isAgentAction,
   isExecutionRail,
@@ -222,10 +223,30 @@ export async function authorize(
      * the mapping lists under `show`.
      */
     readonly arguments?: Readonly<Record<string, unknown>>;
+
+    /**
+     * The current time, for timestamps, daily windows and how long approvals
+     * and denials last. Defaults to `SHOTOKU_CLOCK_FILE`, else system time.
+     * Set by the embedding code, never read from the request.
+     */
+    readonly clock?: Clock;
   },
 ): Promise<AuthorizeResponse> {
   const id = decisionId();
-  const timestamp = new Date().toISOString();
+  let timestamp: string;
+  try {
+    timestamp = currentTime(options.clock).toISOString();
+  } catch (error) {
+    // Fail closed, and on the record, stamped with the system time: there is
+    // no other.
+    const at = new Date().toISOString();
+    const response = deniedResponse(id, at, toUserSafeMessage(error));
+    await appendDecision(
+      { decisionId: id, timestamp: at, request: safeRequestForLedger(request, false), response },
+      options.ledgerPath,
+    );
+    return response;
+  }
 
   const invalidReasons = validateAuthorizeRequest(request);
   const requestForLedger = safeRequestForLedger(
@@ -305,10 +326,11 @@ async function decide(
   },
 ): Promise<AuthorizeResponse> {
   return withLedgerLock(options.ledgerPath, async () => {
+    const now = new Date(timestamp);
     const snapshot = await getLedgerSnapshot(options.ledgerPath, {
       currency: policyCurrency(loadedPolicy),
+      now,
     });
-    const now = new Date(timestamp);
     // A human "no" is checked before any grant. The ledger already resolves a
     // request that was both approved and denied to whichever came last, so the
     // two never both apply.
@@ -344,6 +366,7 @@ async function decide(
     const receipt =
       result.status === "approved" && options.receiptSecret !== undefined
         ? createReceipt({
+            issuedAt: now,
             decisionId: id,
             actor: requestForLedger.actor,
             action: requestForLedger.action,

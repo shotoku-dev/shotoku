@@ -5,6 +5,7 @@ export * from "./ledger.js";
 export * from "./authorize.js";
 export * from "./approve.js";
 export * from "./wait.js";
+export * from "./clock.js";
 export * from "./explain.js";
 export * from "./x402.js";
 export * from "./errors.js";

@@ -1,3 +1,4 @@
+import { currentTime } from "./clock.js";
 import type { AgentAction, ReceiptPayload, ReceiptVerification } from "./types.js";
 import { ShotokuError } from "./errors.js";
 import { canonicalJson, hmacSha256Hex, verifyHmacSha256 } from "./integrity.js";
@@ -58,7 +59,7 @@ function signaturePart(secret: string, payloadJson: string): string {
 export function createReceipt(options: CreateReceiptOptions): string {
   assertSecret(options.secret);
 
-  const issuedAt = options.issuedAt ?? new Date();
+  const issuedAt = options.issuedAt ?? currentTime();
   const ttlSeconds = options.ttlSeconds ?? DEFAULT_TTL_SECONDS;
 
   const payload: ReceiptPayload = {
@@ -146,7 +147,7 @@ export function verifyReceipt(
     return { valid: false, reasons: ["Receipt signature does not match."] };
   }
 
-  const now = options.now ?? new Date();
+  const now = options.now ?? currentTime();
   if (now.getTime() >= payload.exp * 1000) {
     return {
       valid: false,

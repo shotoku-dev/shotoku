@@ -1,4 +1,4 @@
-import { toUserSafeMessage } from "@shotoku/core";
+import { currentTime, toUserSafeMessage } from "@shotoku/core";
 import { TelegramError, type TelegramClient, type TelegramUpdate } from "./api.js";
 import { createApprovalBot, describeSetupUpdate } from "./bot.js";
 import type { TelegramConfig } from "./config.js";
@@ -57,7 +57,7 @@ export async function runTelegram(options: RunTelegramOptions): Promise<never> {
     ownerId,
     ledgerPath: options.ledgerPath,
     ...(options.policyPath !== undefined ? { policyPath: options.policyPath } : {}),
-    since: new Date(),
+    since: currentTime(),
     log,
   });
 

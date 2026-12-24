@@ -173,6 +173,29 @@ describe("shotoku-mcp wrapping upstream servers", { timeout: 60_000 }, () => {
     expect(result.isError).toBeFalsy();
     expect(JSON.stringify(result.content)).toContain("upstream ran pay_invoice");
   });
+
+  // Finding 10: time is configuration, so a simulation sets it here instead
+  // of replacing Date in every process.
+  it("stamps decisions with the clock SHOTOKU_CLOCK_FILE configures", async () => {
+    const clockFile = join(dir, "clock.json");
+    await writeFile(
+      clockFile,
+      JSON.stringify({ r0: Date.now(), s0: Date.parse("2027-02-01T08:00:00.000Z"), x: 0 }),
+    );
+    const agent = await connect({ SHOTOKU_MCP_UPSTREAMS: upstreamsPath, SHOTOKU_CLOCK_FILE: clockFile });
+    await agent.callTool({ name: "demo__list_invoices", arguments: {} });
+
+    const decision = (await readFile(ledgerPath, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { kind?: string; timestamp: string })
+      .find((record) => record.kind === undefined);
+    expect(decision?.timestamp).toBe("2027-02-01T08:00:00.000Z");
+    for (let i = 0; i < 50 && !stderrText.includes("simulated time"); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect(stderrText).toContain(`simulated time from ${clockFile}`);
+  });
 });
 
 describe("shotoku-mcp without upstreams (advisory mode)", { timeout: 60_000 }, () => {

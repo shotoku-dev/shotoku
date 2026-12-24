@@ -1,3 +1,4 @@
+import { currentTime, type Clock } from "./clock.js";
 import { randomBytes } from "node:crypto";
 import type { ApprovalEntry, LedgerEntry } from "./types.js";
 import {
@@ -31,6 +32,8 @@ export interface ApproveOptions {
    * answered.
    */
   readonly policyPath?: string;
+  /** The current time, as for `authorize()`. Defaults to `SHOTOKU_CLOCK_FILE`, else system time. */
+  readonly clock?: Clock;
 }
 
 /**
@@ -103,7 +106,7 @@ async function resolve(
           verdict,
           ...(options.via ? { via: options.via } : {}),
           reason: problem,
-          timestamp: new Date().toISOString(),
+          timestamp: currentTime(options.clock).toISOString(),
         },
         options.ledgerPath,
       );
@@ -115,7 +118,7 @@ async function resolve(
       approvalId: approvalId(),
       decisionId,
       verdict,
-      timestamp: new Date().toISOString(),
+      timestamp: currentTime(options.clock).toISOString(),
       ...(options.via ? { via: options.via } : {}),
     };
 

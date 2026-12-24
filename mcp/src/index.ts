@@ -22,7 +22,12 @@ import {
   loadUpstreamConfigs,
   outboundMarker,
 } from "./upstream.js";
-import { policyWarnings, readPolicyFile } from "@shotoku/core";
+import {
+  configuredClockFile,
+  currentTime,
+  policyWarnings,
+  readPolicyFile,
+} from "@shotoku/core";
 import { pricerFor } from "./pricing.js";
 import { prepareUpstreams } from "./paypal-credentials.js";
 import {
@@ -49,6 +54,14 @@ const upstreamConfigs = await prepareUpstreams(await loadUpstreamConfigs(), (mes
   process.stderr.write(`shotoku: ${message}\n`),
 );
 const upstreams = await connectUpstreams(upstreamConfigs);
+// A simulation's clock is configuration; say so where the logs are, and fail
+// at startup rather than on the first call if its file cannot be read.
+const clockFile = configuredClockFile();
+if (clockFile) {
+  process.stderr.write(
+    `shotoku: warning: simulated time from ${clockFile} (SHOTOKU_CLOCK_FILE): it is ${currentTime().toISOString()} for Shotoku\n`,
+  );
+}
 const upstreamByName = new Map(upstreams.map((u) => [u.name, u]));
 const pricerByName = new Map(
   upstreamConfigs.flatMap((c) => {
