@@ -460,7 +460,17 @@ That last line is the design, not a bug. Approving an action is not approving it
 | `SHOTOKU_LEDGER` | from the home | Path to the local decision ledger |
 | `SHOTOKU_RECEIPT_SECRET` | unset | When set, approved decisions carry a signed receipt, and approved wrapped calls forward it to the upstream server |
 
-An answer given through those tools is recorded with `"via": "mcp:<actor>"`, so the audit trail shows the agent answered, not a person.
+An answer given through those tools is recorded with `"via": "mcp:<actor>"`, so the audit trail shows the agent answered, not a person. A rule with [`approvers`](policies.md#who-may-approve) refuses it unless `mcp:<actor>` is listed.
+
+### Startup warnings
+
+When it starts, the server prints the [policy warnings](policies.md#policy-warnings) on stderr, where agent hosts keep MCP logs: spending rules no budget caps, rules that can ask a human without `approvers`, and wrapped tools that send data out with nothing recorded but argument names. A server's entry in the upstreams file can say which of its tools send data out:
+
+```json
+{ "mcpServers": { "mail": { "command": "mail-mcp", "outbound": ["send_email"] } } }
+```
+
+`true` marks every tool, `false` none; without it, the tool's name decides.
 
 **`SHOTOKU_MCP_ALLOW_APPROVALS=1` disables the product's core separation.** It hands the agent the tools to approve and deny its own pending decisions. There is no scenario in normal use where you want this; it exists for a human driving the server directly.
 

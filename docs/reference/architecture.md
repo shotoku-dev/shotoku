@@ -165,11 +165,12 @@ Key functions:
 
 ### `approve.ts`
 
-Wraps `withLedgerLock` and enforces three pre-conditions before writing an `ApprovalEntry`:
+Wraps `withLedgerLock` and enforces four pre-conditions before writing an `ApprovalEntry`:
 
 1. Decision exists in the ledger.
 2. Decision status is `pending_approval`.
 3. No approval record for this decision already exists.
+4. If the decision records `approvers`, `via` is one of them, with roles resolved from the policy at `policyPath` as it is now. Otherwise an `approval_rejected` record is appended and `approval_forbidden` thrown. Fails closed on an unreadable policy, an undefined role or a missing `via`.
 
 ```ts
 approve(decisionId: string, options: { ledgerPath: string }): Promise<ApprovalEntry>
@@ -499,5 +500,9 @@ Paths are resolved relative to the config file's directory. Absolute paths are a
 **Single-writer ledger.** The file lock is process-level (`O_EXCL` on the `.lock` file). Multiple processes writing to the same ledger file will serialize correctly, but concurrent writes from the same process within a single lock scope are not supported.
 
 **Amount arithmetic is floating-point.** Daily totals are accumulated as JavaScript `number`. This is safe for the typical ranges (USD cents to hundreds of dollars) but is not suitable for high-precision financial accounting. The x402 module converts atomic units to floats using string arithmetic to avoid intermediate precision loss.
+
+**Record kinds.** A decision has no `kind`; other records do: `approval`, `approval_rejected` (an answer refused for its identity) and `policy_change` (the policy fingerprint differs from the last one seen; written inside `authorize()`'s lock just before the decision, so concurrent writers record a change once). All are chained and anchored the same way. Readers older than these kinds reject them as corruption.
+
+**Denial scope.** `applyDenial` refuses a pending request whose `grantSignature` a human denied, and sends to a human (`held: "denial"`) any non-denied request whose `denialScope` (actor, action, rail, resource, recipient) matches an unexpired denial.
 
 **Legacy records.** Records written before the hash-chain was introduced have no `integrity` block. They are accepted during ledger reads, as a prefix only, and flagged as `legacyRecordCount` in the integrity report. The hash chain treats the body hash of a legacy record as its effective hash for the chain computation, preserving forward integrity from the first signed record onward.
