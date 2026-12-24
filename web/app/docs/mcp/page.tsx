@@ -292,7 +292,13 @@ defaultVerdict: pending_approval`}
 
       {/* Tools */}
       <h2 style={S.h2}>The tools</h2>
-      <p style={S.p}>A default install exposes three:</p>
+      <p style={S.p}>
+        In advisory mode, Shotoku exposes three. With wrapping on, it lists none of
+        them: the wrapped tools are already checked on every call, and agents that saw{" "}
+        <InlineCode>authorize_action</InlineCode> next to them asked it first, guessed
+        wrong and gave up. <InlineCode>SHOTOKU_MCP_SHOW_SHOTOKU_TOOLS=1</InlineCode> lists
+        them again.
+      </p>
       <Table
         headers={["Tool", "What it does"]}
         rows={[
@@ -406,20 +412,23 @@ agent   → obsidian__delete_vault_file   ◷ pending again`}
   ✓  claude-desktop · obsidian__delete_vault_file · expires in 12m`}
       />
 
-      <h3 style={S.h3}>What the agent is told when blocked</h3>
+      <h3 style={S.h3}>What the agent is told when a call does not go through</h3>
+      <p style={S.p}>
+        A call waiting for a human says so from its first word, so the agent does not
+        take it for a refusal and drop the work:
+      </p>
       <CodeBlock
         lang="text"
-        code={`Blocked by Shotoku — this action was not authorized.
-  status:   pending_approval
-  decision: dec_cd9b9664cf9f
+        code={`NOT DONE YET: waiting for a human to approve this request.
+  request:  dec_cd9b9664cf9f
   reason:   obsidian__delete_vault_file matched rule
-  A human must approve this out-of-band (\`shotoku approve dec_cd9b9664cf9f\`,
-  the Shotoku TUI, or their phone). You cannot approve it yourself — ask the user.
-  Once they approve, retry this exact call: the approval is redeemable once,
-  for these arguments only. Changing anything requires a new approval.`}
+  Nothing was executed. You cannot approve it yourself.
+  Tell the user it is waiting, then make this exact same call again later
+  (same tool, same arguments). Once approved, it goes through once; the approval is valid for 15 minutes.
+  Changing any argument makes a new request.`}
       />
       <p style={S.p}>
-        A denial says so plainly and tells the agent not to retry.
+        A denial says it is final, and never suggests trying again with less.
       </p>
 
       <hr style={S.divider} />

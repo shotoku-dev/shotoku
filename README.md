@@ -271,7 +271,7 @@ Shotoku ships an MCP server (`shotoku-mcp`) for any MCP-compatible agent. It wor
 
 **Wrapping**, the one that cannot be skipped: list the MCP servers your agent uses, and Shotoku sits in front of them. Each tool is exposed as `<server>__<tool>` and every call is decided by your policy before it is forwarded. With a pricer, the call gets the amount it sends out of the account, so limits and budgets apply to tools that move money. `"pricing": "paypal"` prices PayPal's own MCP server (`@paypal/mcp`) and mints its access token from your app credentials at startup.
 
-**Advisory**: the agent calls `authorize_action` itself before it acts, and `get_decision` / `get_pending_approvals` to follow up. Useful for agents you write yourself; an agent can forget to ask, which wrapping rules out.
+**Advisory**: the agent calls `authorize_action` itself before it acts, and `get_decision` / `get_pending_approvals` to follow up. Useful for agents you write yourself; an agent can forget to ask, which wrapping rules out. With wrapping on, these tools are not listed: the wrapped tools are already checked, and the agent calls them directly.
 
 See the [MCP integration guide](docs/guides/mcp.md).
 

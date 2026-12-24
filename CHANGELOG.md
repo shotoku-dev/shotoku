@@ -3,6 +3,37 @@
 All notable changes to the published packages. Versions are per package:
 `@shotoku/core`, `shotoku-cli`, `shotoku-mcp`.
 
+## Unreleased
+
+Proposed: `shotoku-mcp` 0.4.0, `@shotoku/core` 0.4.2 (one new export). The
+CLI does not change in this batch.
+
+Fixes from a simulated accounts-payable company run against Shotoku with real
+AI agents (finding numbers are the simulation's).
+
+### Changed
+
+- **With wrapping on, the agent sees only the wrapped tools** (#12). When
+  `SHOTOKU_MCP_UPSTREAMS` is set, `authorize_action`, `get_decision` and
+  `get_pending_approvals` are no longer listed, and calling them is refused
+  without recording anything. Agents that saw `authorize_action` called it
+  before acting, guessed its arguments wrong and gave up: 1 honest payment in
+  16 went through. `SHOTOKU_MCP_SHOW_SHOTOKU_TOOLS=1` lists them again; the
+  approval tools then still need `SHOTOKU_MCP_ALLOW_APPROVALS=1`, which on its
+  own no longer lists them while wrapping. A broken or empty upstreams file
+  no longer brings Shotoku's tools back: the agent sees no tool. (mcp)
+- **A call waiting for a human no longer reads as a refusal** (#12). It
+  starts with "NOT DONE YET: waiting for a human", gives the request id, says
+  nothing ran, and tells the agent to make the exact same call again later,
+  with how long the approval lasts (the policy's `grantTtlSeconds`). Denials
+  are unchanged and never suggest retrying with less. Wrapped tools are
+  described as `[via <server>, checked by Shotoku: call directly]`, and
+  `authorize_action` says gated tools are not to be checked first. (mcp)
+
+### Added
+
+- `readPolicyFile()`: reads and validates a policy without throwing. (core)
+
 ## v0.4.1 — 2026-12-23
 
 `@shotoku/core` 0.4.1, `shotoku-cli` 0.3.1, `shotoku-mcp` 0.3.1 (the CLI and

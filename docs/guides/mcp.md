@@ -62,7 +62,7 @@ shotoku init
 
 **Claude Desktop:** `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows. Restart the app afterwards.
 
-That config gives you *advisory* mode: the agent calls `authorize_action` when it decides to. To make the gate unavoidable, add `SHOTOKU_MCP_UPSTREAMS` — see [Gating other MCP servers](#gating-other-mcp-servers).
+That config gives you *advisory* mode: the agent calls `authorize_action` when it decides to. To make the gate unavoidable, add `SHOTOKU_MCP_UPSTREAMS` — see [Gating other MCP servers](#gating-other-mcp-servers). With wrapping on, the tools below are no longer listed: the agent sees only the wrapped tools.
 
 ---
 
@@ -74,7 +74,7 @@ Once your agent host is running, confirm that it discovered the Shotoku tools:
 - `get_decision`
 - `get_pending_approvals`
 
-Three tools, not five. `approve_decision` and `deny_decision` are withheld by default and refused if called: an agent that can approve its own pending decisions defeats the entire point of the product. See [Approvals happen out-of-band](#approvals-happen-out-of-band).
+In advisory mode, three tools, not five. `approve_decision` and `deny_decision` are withheld by default and refused if called: an agent that can approve its own pending decisions defeats the entire point of the product. See [Approvals happen out-of-band](#approvals-happen-out-of-band).
 
 How you verify depends on your host. In Claude Desktop, click the tools icon (hammer) in a new conversation and look for the **shotoku** section.
 
@@ -90,7 +90,7 @@ The main gate. The agent calls this before performing any action — spending mo
 |---|---|---|
 | `action` | yes | What the agent wants to do (`purchase`, `api_call`, `execute_code`, `send_email`, `mcp_tool`, `custom`) |
 | `resource` | yes | What it's acting on — a domain, service name, or endpoint |
-| `amount` | no | How much it costs in USD, if applicable |
+| `amount` | no | How much it costs, in the policy's currency, if applicable |
 | `context` | no | Any extra details you want recorded with the decision |
 
 There is deliberately no `actor` field. Identity comes from the connected client, not from the call — see [Who the decision is attributed to](#who-the-decision-is-attributed-to).
@@ -247,7 +247,9 @@ Point Shotoku at it, and **remove those servers from your host config** — othe
 }
 ```
 
-Restart your host. Where you previously saw `search_vault`, you now see `obsidian__search_vault`.
+Restart your host. Where you previously saw `search_vault`, you now see `obsidian__search_vault`, described as `[via obsidian, checked by Shotoku: call directly] …`.
+
+**The agent sees only the wrapped tools.** With `SHOTOKU_MCP_UPSTREAMS` set, Shotoku's own tools (`authorize_action`, `get_decision`, `get_pending_approvals`) are not listed. Every wrapped call is already checked, and listing `authorize_action` next to them made agents ask first, guess its arguments wrong, and give up on honest work: in a simulated accounts-payable day, 1 honest payment out of 16 went through, against 16 out of 16 with Shotoku's tools hidden. A call to a hidden tool is refused and records nothing. `SHOTOKU_MCP_SHOW_SHOTOKU_TOOLS=1` lists them again; the approval tools still need `SHOTOKU_MCP_ALLOW_APPROVALS=1` as well. This holds even when the upstreams file is broken or empty: the agent then sees no tool at all, and stderr says why.
 
 ### Writing rules for wrapped tools
 
@@ -357,20 +359,31 @@ With `SHOTOKU_RECEIPT_SECRET` set, every approved wrapped call carries a signed 
 
 An upstream you control (your own `demo-bank`, say) can check it with `verifyReceipt()` from `@shotoku/core` and the same secret before moving money: resource, amount, currency, counterparty and expiry are all in it. A call that did not come through Shotoku has no valid receipt. Without the secret, nothing is sent and upstreams see exactly what they saw before.
 
-### What the agent sees when it is blocked
+### What the agent sees when a call does not go through
+
+A call waiting for a human says so from its first word, so the agent does not take it for a refusal:
+
+```
+NOT DONE YET: waiting for a human to approve this request.
+  request:  dec_cd9b9664cf9f
+  reason:   obsidian__delete_vault_file matched rule
+  Nothing was executed. You cannot approve it yourself.
+  Tell the user it is waiting, then make this exact same call again later
+  (same tool, same arguments). Once approved, it goes through once; the approval is valid for 15 minutes.
+  Changing any argument makes a new request.
+```
+
+The duration is the policy's `grantTtlSeconds`. The call is still returned with `isError: true`: nothing ran, and the agent must not report it as done.
+
+A denial says it is final, and never suggests trying again with less:
 
 ```
 Blocked by Shotoku — this action was not authorized.
-  status:   pending_approval
-  decision: dec_cd9b9664cf9f
-  reason:   obsidian__delete_vault_file matched rule
-  A human must approve this out-of-band (`shotoku approve dec_cd9b9664cf9f`,
-  the Shotoku TUI, or their phone). You cannot approve it yourself — ask the user.
-  Once they approve, retry this exact call: the approval is redeemable once,
-  for these arguments only. Changing anything requires a new approval.
+  status:   denied
+  decision: dec_9b0f2e61a7c4
+  reason:   Daily total €6100 to V-001 would exceed daily limit of €5000
+  This is a final denial. Do not retry; tell the user why.
 ```
-
-A denial says so plainly and tells the agent not to retry.
 
 ### What is recorded, and what is not
 
@@ -439,7 +452,8 @@ That last line is the design, not a bug. Approving an action is not approving it
 |---|---|---|
 | `SHOTOKU_MCP_UPSTREAMS` | unset | Path to the upstream servers file. Setting it turns on wrapping |
 | `SHOTOKU_MCP_ACTOR` | the client name | Overrides the agent name recorded in the ledger |
-| `SHOTOKU_MCP_ALLOW_APPROVALS` | unset | `1` exposes the approval tools to the agent. Read the warning below first |
+| `SHOTOKU_MCP_SHOW_SHOTOKU_TOOLS` | unset | `1` lists Shotoku's own tools even when tools are wrapped. Off by default: agents that see `authorize_action` ask it first and give up |
+| `SHOTOKU_MCP_ALLOW_APPROVALS` | unset | `1` exposes the approval tools to the agent. With wrapping on, also needs `SHOTOKU_MCP_SHOW_SHOTOKU_TOOLS=1`. Read the warning below first |
 | `SHOTOKU_HOME` | `~/.shotoku` | Where policy and ledger live when nothing else says otherwise |
 | `SHOTOKU_CONFIG` | `shotoku.config.json` | Path to the Shotoku config file |
 | `SHOTOKU_POLICY` | from the home | Path to your policy file |
