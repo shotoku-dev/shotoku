@@ -47,7 +47,7 @@ import { createTelegramClient } from "./telegram/api.js";
 import { telegramConfigFromEnv } from "./telegram/config.js";
 import { runTelegram } from "./telegram/run.js";
 import { startDashboard } from "./ui/server.js";
-import { localVia } from "./via.js";
+import { dashboardIdentity, localVia } from "./via.js";
 
 const VALID_ACTIONS = validActions();
 const VALID_STATUSES = validStatuses();
@@ -227,11 +227,12 @@ program
 program
   .command("approve <id>")
   .description("Approve a pending decision")
+  .option("--policy <path>", "Path to policy file")
   .option("--ledger <path>", "Path to ledger file")
-  .action(async (id: string, opts: { ledger?: string }) => {
+  .action(async (id: string, opts: { policy?: string; ledger?: string }) => {
     try {
-      const { ledgerPath } = await resolveRuntimePaths(opts);
-      const entry = await approve(id, { ledgerPath, via: localVia("cli") });
+      const { ledgerPath, policyPath } = await resolveRuntimePaths(opts);
+      const entry = await approve(id, { ledgerPath, policyPath, via: localVia("cli") });
       console.log(formatApproval(entry));
     } catch (err) {
       console.error(formatError(toUserSafeMessage(err)));
@@ -242,11 +243,12 @@ program
 program
   .command("deny <id>")
   .description("Deny a pending decision")
+  .option("--policy <path>", "Path to policy file")
   .option("--ledger <path>", "Path to ledger file")
-  .action(async (id: string, opts: { ledger?: string }) => {
+  .action(async (id: string, opts: { policy?: string; ledger?: string }) => {
     try {
-      const { ledgerPath } = await resolveRuntimePaths(opts);
-      const entry = await deny(id, { ledgerPath, via: localVia("cli") });
+      const { ledgerPath, policyPath } = await resolveRuntimePaths(opts);
+      const entry = await deny(id, { ledgerPath, policyPath, via: localVia("cli") });
       console.log(formatApproval(entry));
     } catch (err) {
       console.error(formatError(toUserSafeMessage(err)));
@@ -388,11 +390,12 @@ program
 program
   .command("tui")
   .description("Launch the interactive TUI")
+  .option("--policy <path>", "Path to policy file")
   .option("--ledger <path>", "Path to ledger file")
-  .action(async (opts: { ledger?: string }) => {
-    const { ledgerPath } = await resolveRuntimePaths(opts);
+  .action(async (opts: { policy?: string; ledger?: string }) => {
+    const { ledgerPath, policyPath } = await resolveRuntimePaths(opts);
     process.stdout.write('\x1B[?1049h\x1B[H'); // enter alternate screen
-    const { waitUntilExit } = render(createElement(App, { ledgerPath }));
+    const { waitUntilExit } = render(createElement(App, { ledgerPath, policyPath }));
     try {
       await waitUntilExit();
     } finally {
@@ -406,14 +409,19 @@ program
   .option("--port <number>", "Port on 127.0.0.1", "4402")
   .option("--policy <path>", "Path to policy file")
   .option("--ledger <path>", "Path to ledger file")
-  .action(async (opts: { port: string; policy?: string; ledger?: string }) => {
+  .option(
+    "--as <identity>",
+    "Who answers from this dashboard; recorded as dashboard:<identity> and checked against approvers (default: SHOTOKU_UI_IDENTITY, else <user>@<host>)",
+  )
+  .action(async (opts: { port: string; policy?: string; ledger?: string; as?: string }) => {
     const port = Number(opts.port);
     if (!Number.isInteger(port) || port < 0 || port > 65535) {
       throw new Error(`--port must be a port number, not "${opts.port}".`);
     }
     const { policyPath, ledgerPath } = await resolveRuntimePaths(opts);
     const token = randomBytes(32).toString("hex");
-    const dashboard = await startDashboard({ ledgerPath, policyPath, port, token }).catch(
+    const identity = dashboardIdentity(opts.as ?? process.env["SHOTOKU_UI_IDENTITY"]);
+    const dashboard = await startDashboard({ ledgerPath, policyPath, port, token, identity }).catch(
       (error: unknown) => {
         if (errorCode(error) === "EADDRINUSE") {
           throw new Error(`Port ${port} is in use. Pick another with --port, or stop the other shotoku ui.`);
@@ -424,6 +432,7 @@ program
     console.log(`Shotoku dashboard: ${dashboard.url}#token=${token}`);
     console.log(`  Ledger  ${ledgerPath}`);
     console.log(`  Policy  ${policyPath}`);
+    console.log(`  Answers recorded as  ${identity}`);
     console.log("Open the link above; the token in it is this session's only key. Ctrl+C to stop.");
     process.on("SIGINT", () => {
       void dashboard.close().then(() => {
@@ -436,10 +445,11 @@ program
 program
   .command("telegram")
   .description("Send pending approvals to your phone; approve or deny with a tap")
+  .option("--policy <path>", "Path to policy file")
   .option("--ledger <path>", "Path to ledger file")
-  .action(async (opts: { ledger?: string }) => {
+  .action(async (opts: { policy?: string; ledger?: string }) => {
     const config = telegramConfigFromEnv(process.env);
-    const { ledgerPath } = await resolveRuntimePaths(opts);
+    const { ledgerPath, policyPath } = await resolveRuntimePaths(opts);
     process.on("SIGINT", () => {
       console.log("\nStopped.");
       process.exit(0);
@@ -448,6 +458,7 @@ program
       config,
       client: createTelegramClient(config.token),
       ledgerPath,
+      policyPath,
       log: (line) => console.log(line),
     });
   });

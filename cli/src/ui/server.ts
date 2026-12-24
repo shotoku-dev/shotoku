@@ -43,6 +43,8 @@ export interface DashboardOptions {
   /** 0 picks a free port. */
   readonly port: number;
   readonly token: string;
+  /** Recorded as the `via` of every answer given here, e.g. `dashboard:marie`. */
+  readonly identity: string;
 }
 
 export interface Dashboard {
@@ -119,7 +121,11 @@ export async function startDashboard(options: DashboardOptions): Promise<Dashboa
       const [, decisionId, verb] = write;
       try {
         const resolve = verb === "approve" ? approve : deny;
-        const approval = await resolve(decisionId!, { ledgerPath: options.ledgerPath, via: "dashboard" });
+        const approval = await resolve(decisionId!, {
+          ledgerPath: options.ledgerPath,
+          policyPath: options.policyPath,
+          via: options.identity,
+        });
         return send(res, 200, { approval });
       } catch (error) {
         return send(res, 409, { error: toUserSafeMessage(error) });

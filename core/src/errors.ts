@@ -1,4 +1,5 @@
 export type ShotokuErrorCode =
+  | "approval_forbidden"
   | "config_invalid"
   | "ledger_corrupt"
   | "ledger_lock_timeout"

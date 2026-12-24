@@ -18,6 +18,22 @@ export function localVia(
   return `${surface}:${clean(who.username)}@${clean(who.hostname)}`;
 }
 
+/**
+ * The `via` of an answer given on the dashboard: `dashboard:<identity>`. It
+ * used to be `dashboard` for everyone, which no approver list can check. The
+ * identity is what `shotoku ui --as` or `SHOTOKU_UI_IDENTITY` says, else the
+ * OS user, as for the terminal: a configured name, not a proven one.
+ */
+export function dashboardIdentity(
+  configured?: string,
+  identity?: { readonly username: string; readonly hostname: string },
+): string {
+  // eslint-disable-next-line no-control-regex -- stripping control characters is the point
+  const named = configured?.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+  if (named) return `dashboard:${named}`;
+  return `dashboard:${localVia("cli", identity).slice("cli:".length)}`;
+}
+
 function currentIdentity(): { readonly username: string; readonly hostname: string } {
   let username = "";
   try {

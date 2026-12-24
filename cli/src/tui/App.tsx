@@ -17,9 +17,11 @@ import { localVia } from "../via.js";
 
 interface AppProps {
   readonly ledgerPath: string;
+  /** Resolves the roles in a decision's approvers. */
+  readonly policyPath: string;
 }
 
-export function App({ ledgerPath }: AppProps) {
+export function App({ ledgerPath, policyPath }: AppProps) {
   const { exit } = useApp();
   const [decisions, setDecisions] = useState<LedgerEntry[]>([]);
   const [approvals, setApprovals] = useState<ApprovalEntry[]>([]);
@@ -78,7 +80,7 @@ export function App({ ledgerPath }: AppProps) {
     if (key.return) {
       const entry = pending[selectedIndex];
       if (!entry) return;
-      void approve(entry.decisionId, { ledgerPath, via: localVia("tui") })
+      void approve(entry.decisionId, { ledgerPath, policyPath, via: localVia("tui") })
         .then(() => {
           showFlash(`✓  Approved  ${entry.decisionId}`, true);
           void loadData();
@@ -91,7 +93,7 @@ export function App({ ledgerPath }: AppProps) {
     if (input === "d") {
       const entry = pending[selectedIndex];
       if (!entry) return;
-      void deny(entry.decisionId, { ledgerPath, via: localVia("tui") })
+      void deny(entry.decisionId, { ledgerPath, policyPath, via: localVia("tui") })
         .then(() => {
           showFlash(`✗  Denied  ${entry.decisionId}`, false);
           void loadData();

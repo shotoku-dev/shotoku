@@ -148,6 +148,16 @@ export interface LedgerEntry {
   /** On a pending decision: the checks a human approval of it lifts. */
   readonly held?: readonly HeldCheck[];
 
+  /**
+   * On a pending decision: who may answer it, from the matched rule's
+   * `approvers` when the question was asked. Roles are resolved when the
+   * answer comes, with the policy as it is then.
+   */
+  readonly approvers?: readonly string[];
+
+  /** Fingerprint of the policy that decided. See `policyFingerprint`. */
+  readonly policyHash?: string;
+
   readonly integrity?: LedgerIntegrity;
 }
 
@@ -253,6 +263,15 @@ export interface PolicyRule {
    * checked against a per-recipient limit and is held for a human.
    */
   readonly dailyLimitPer?: DailyLimitScope;
+
+  /**
+   * Who may answer a request this rule sends to a human: role names from the
+   * policy's `roles`, or identities as approvals record them in `via`
+   * (`telegram:<id>`, `cli:<user>@<host>`, `dashboard:<name>`…). Checked by
+   * `approve()` and `deny()`. Without it, anyone who can run Shotoku answers.
+   * It does not stop a program that writes to the ledger file directly.
+   */
+  readonly approvers?: readonly string[];
 }
 
 export type DailyLimitScope = "resource" | "recipient";
@@ -356,6 +375,9 @@ export interface Policy {
    * human again. 0 turns this off.
    */
   readonly denialTtlSeconds?: number;
+
+  /** Named groups of approver identities, used by `rules[].approvers`. */
+  readonly roles?: Readonly<Record<string, readonly string[]>>;
 }
 
 /** Pre-computed daily totals passed into the policy evaluator. Key format: "${actor}|${resource}". */
@@ -396,6 +418,42 @@ export interface OpenDenial {
   readonly deniedAt: string;
   /** Signature of the request that was denied. See `grantSignature`. */
   readonly signature: string;
+  /** Agent, tool and recipient of the denied request. See `denialScope`. */
+  readonly scope: string;
+}
+
+/**
+ * An answer refused because its identity is not among the decision's
+ * approvers. Recorded so the attempt is on the audit trail; the decision
+ * stays pending.
+ */
+export interface ApprovalRejectedEntry {
+  readonly kind: "approval_rejected";
+  readonly attemptId: string;
+  readonly decisionId: string;
+  /** What the refused answer would have been. */
+  readonly verdict: "approved" | "denied";
+  readonly via?: string;
+  readonly reason: string;
+  readonly timestamp: string;
+  readonly integrity?: LedgerIntegrity;
+}
+
+/**
+ * The policy in force differs from the one the ledger last saw. Written just
+ * before the first decision under the new policy, so `timestamp` is when
+ * Shotoku first saw it, not when the file was edited; `fileModifiedAt` is the
+ * file's own date, which anyone can set. Who edited it is not known.
+ */
+export interface PolicyChangeEntry {
+  readonly kind: "policy_change";
+  readonly changeId: string;
+  readonly timestamp: string;
+  /** Null when the ledger had seen no fingerprint before. */
+  readonly previousHash: string | null;
+  readonly policyHash: string;
+  readonly fileModifiedAt?: string;
+  readonly integrity?: LedgerIntegrity;
 }
 
 export interface LedgerIntegrityReport {
@@ -454,6 +512,13 @@ export interface EvaluationResult {
 /**
  * A check that asked a human instead of deciding: the rule's own verdict
  * (`rule`), an amount or counterparty that could not be read (`amount`,
- * `recipient`), or a limit with `overLimit: pending_approval`.
+ * `recipient`), a limit with `overLimit: pending_approval`, or a recent human
+ * denial of a request with the same agent, tool and recipient (`denial`).
  */
-export type HeldCheck = "rule" | "amount" | "recipient" | "maxAmount" | "maxDailyAmount";
+export type HeldCheck =
+  | "rule"
+  | "amount"
+  | "recipient"
+  | "maxAmount"
+  | "maxDailyAmount"
+  | "denial";

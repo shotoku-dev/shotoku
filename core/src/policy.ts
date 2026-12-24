@@ -12,6 +12,7 @@ import { DEFAULT_CURRENCY, formatMoney, toMicros, fromMicros } from "./money.js"
 import {
   denialTtlSeconds,
   findActiveDenial,
+  findScopedDenial,
   findRedeemableGrant,
   grantTtlSeconds,
 } from "./grant.js";
@@ -430,12 +431,16 @@ export function applyGrant(
 }
 
 /**
- * Makes a human "no" stick: a `pending_approval` verdict for a request a human
- * already denied becomes `denied`, so a retrying agent cannot ask the same
- * question again and again until someone taps the wrong button.
+ * Makes a human "no" stick, for `denialTtlSeconds` (24 hours by default).
  *
- * Only ever pending → denied. A rule that approves outright is not overridden:
- * a human who changed the policy meant to.
+ * The identical request is denied outright, so a retrying agent cannot ask
+ * the same question until someone taps the wrong button. Any other request
+ * with the same agent, tool and recipient (`denialScope`) goes to a human,
+ * whatever its amount, even when the rules would approve it: an agent told no
+ * at €149 must not get €100 through on its own. A human approving one of
+ * those lifts the hold for that request only (`held: "denial"`).
+ *
+ * Never turns a denial into a question.
  */
 export function applyDenial(
   result: EvaluationResult,
@@ -444,23 +449,45 @@ export function applyDenial(
   ledger: LedgerSnapshot,
   now: Date,
 ): EvaluationResult {
-  if (result.status !== "pending_approval") return result;
+  if (result.status === "denied") return result;
 
   const ttl = denialTtlSeconds(policy);
-  const denial = findActiveDenial(request, ledger.openDenials ?? [], ttl, now);
-  if (!denial) return result;
+  const denials = ledger.openDenials ?? [];
+  const until = (deniedAt: string) =>
+    new Date(new Date(deniedAt).getTime() + ttl * 1_000).toISOString();
 
-  const until = new Date(new Date(denial.deniedAt).getTime() + ttl * 1_000).toISOString();
-  return {
-    status: "denied",
-    reasons: [
-      ...result.reasons,
-      {
-        type: "blocked",
-        text: `A human denied this exact request (${denial.decisionId}); retries are refused until ${until}`,
-      },
-    ],
+  const exact =
+    result.status === "pending_approval" ? findActiveDenial(request, denials, ttl, now) : undefined;
+  if (exact) {
+    return {
+      status: "denied",
+      reasons: [
+        ...result.reasons,
+        {
+          type: "blocked",
+          text: `A human denied this exact request (${exact.decisionId}); retries are refused until ${until(exact.deniedAt)}`,
+        },
+      ],
+    };
+  }
+
+  const scoped = findScopedDenial(request, denials, ttl, now);
+  if (!scoped) return result;
+
+  const to = request.recipient !== undefined ? ` to ${request.recipient}` : "";
+  const reason: ReasonItem = {
+    type: "escalated",
+    text: `A human denied a request from this agent${to} with this tool (${scoped.decisionId}); until it expires, every such request needs a human`,
   };
+  // The hold leads the explanation when it is what asks: an approved request
+  // was going through, and this is why it now waits.
+  return result.status === "approved"
+    ? { status: "pending_approval", reasons: [reason, ...result.reasons], held: ["denial"] }
+    : {
+        status: "pending_approval",
+        reasons: [...result.reasons, reason],
+        held: [...(result.held ?? []), "denial"],
+      };
 }
 
 export interface GrantOutcome {

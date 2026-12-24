@@ -125,7 +125,11 @@ async function handleApprovalAction(
   try {
     // Recorded as the agent's own answer, so the audit trail never mistakes
     // it for a human channel.
-    const options = { ledgerPath: config.ledgerPath, via: `mcp:${actor}` };
+    const options = {
+      ledgerPath: config.ledgerPath,
+      policyPath: config.policyPath,
+      via: `mcp:${actor}`,
+    };
     const approval =
       verdict === "approved" ? await approve(decisionId, options) : await deny(decisionId, options);
     return jsonResult({ approval });

@@ -7,6 +7,7 @@ import {
   applyDenial,
   applyGrant,
   evaluatePolicy,
+  findMatchingRule,
   policyCurrency,
 } from "./policy.js";
 import { findToolMapping, readToolArguments } from "./arguments.js";
@@ -331,6 +332,7 @@ async function decide(
         ? applyBudgets(granted.result, requestForLedger, loadedPolicy, snapshot)
         : granted.result;
     const grant = result.status === "approved" ? granted.grant : undefined;
+    const approvers = findMatchingRule(requestForLedger, loadedPolicy)?.approvers;
 
     const receipt =
       result.status === "approved" && options.receiptSecret !== undefined
@@ -376,6 +378,10 @@ async function decide(
         ...(grant !== undefined ? { grant } : {}),
         ...(result.status === "pending_approval" && result.held !== undefined
           ? { held: result.held }
+          : {}),
+        // Who may answer, fixed when the question is asked.
+        ...(result.status === "pending_approval" && approvers !== undefined
+          ? { approvers }
           : {}),
       },
       options.ledgerPath,

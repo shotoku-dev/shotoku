@@ -13,6 +13,8 @@ export interface RunTelegramOptions {
   readonly config: TelegramConfig;
   readonly client: TelegramClient;
   readonly ledgerPath: string;
+  /** Resolves the roles in a decision's approvers. */
+  readonly policyPath?: string;
   readonly log: (line: string) => void;
 }
 
@@ -54,6 +56,7 @@ export async function runTelegram(options: RunTelegramOptions): Promise<never> {
     client,
     ownerId,
     ledgerPath: options.ledgerPath,
+    ...(options.policyPath !== undefined ? { policyPath: options.policyPath } : {}),
     since: new Date(),
     log,
   });

@@ -1,5 +1,24 @@
 import { describe, it, expect } from "vitest";
-import { localVia } from "../via.js";
+import { dashboardIdentity, localVia } from "../via.js";
+
+describe("dashboardIdentity", () => {
+  it("uses the configured name", () => {
+    expect(dashboardIdentity("marie")).toBe("dashboard:marie");
+  });
+
+  it("falls back to the OS user, never to plain dashboard", () => {
+    expect(dashboardIdentity(undefined, { username: "issa", hostname: "desk" })).toBe(
+      "dashboard:issa@desk",
+    );
+    expect(dashboardIdentity("  ", { username: "issa", hostname: "desk" })).toBe(
+      "dashboard:issa@desk",
+    );
+  });
+
+  it("keeps the value on one line", () => {
+    expect(dashboardIdentity("a\nb")).toBe("dashboard:a b");
+  });
+});
 
 describe("localVia", () => {
   it("names the surface, the OS user and the machine", () => {

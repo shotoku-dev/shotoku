@@ -37,6 +37,8 @@ export interface ApprovalBotOptions {
   /** The one Telegram user whose presses are honoured, and who is notified. */
   readonly ownerId: number;
   readonly ledgerPath: string;
+  /** Resolves the roles in a decision's approvers. */
+  readonly policyPath?: string;
   /** Decisions older than this were pending before the bot started; not announced. */
   readonly since: Date;
   readonly log: (line: string) => void;
@@ -52,7 +54,7 @@ export interface ApprovalBot {
 const MAX_ANSWER_LENGTH = 200;
 
 export function createApprovalBot(options: ApprovalBotOptions): ApprovalBot {
-  const { client, ownerId, ledgerPath, log } = options;
+  const { client, ownerId, ledgerPath, policyPath, log } = options;
   /** decisionId → the Telegram message announcing it. */
   const announced = new Map<string, number>();
 
@@ -125,7 +127,11 @@ export function createApprovalBot(options: ApprovalBotOptions): ApprovalBot {
     let approval: ApprovalEntry;
     try {
       const resolve = verdict === "approved" ? approve : deny;
-      approval = await resolve(decisionId, { ledgerPath, via: `telegram:${press.from.id}` });
+      approval = await resolve(decisionId, {
+        ledgerPath,
+        ...(policyPath !== undefined ? { policyPath } : {}),
+        via: `telegram:${press.from.id}`,
+      });
     } catch (error) {
       // Not found, already answered, or not pending: say why, and show the
       // answer that does stand, if there is one.

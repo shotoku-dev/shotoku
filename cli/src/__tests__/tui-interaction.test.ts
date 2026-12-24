@@ -1,7 +1,7 @@
 import { describe, it } from "vitest";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { render, type RenderOptions } from "ink";
@@ -124,7 +124,8 @@ async function renderTui(ledgerPath: string): Promise<{
       renders += 1;
     },
   };
-  const instance = render(createElement(App, { ledgerPath }), options);
+  const policyPath = join(dirname(ledgerPath), "policy.yaml");
+  const instance = render(createElement(App, { ledgerPath, policyPath }), options);
 
   await waitFor(() => renders > 0, "initial render");
 

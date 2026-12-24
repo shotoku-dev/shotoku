@@ -12,6 +12,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { toMicros } from "./money.js";
 import type {
   ApprovalEntry,
+  ApprovalRejectedEntry,
   AuthorizationStatus,
   LedgerIntegrity,
   LedgerIntegrityReport,
@@ -19,11 +20,12 @@ import type {
   LedgerSnapshot,
   OpenDenial,
   OpenGrant,
+  PolicyChangeEntry,
 } from "./types.js";
 import { ShotokuError, errorMessage } from "./errors.js";
 import { isAuthorizationStatus } from "./validation.js";
 import { canonicalizeLedgerPath } from "./paths.js";
-import { grantSignature } from "./grant.js";
+import { denialScope, grantSignature } from "./grant.js";
 import { recipientTotalKey } from "./recipient.js";
 import { checkAnchor, readAnchor, writeAnchor, type ChainPosition } from "./anchor.js";
 import {
@@ -31,8 +33,12 @@ import {
   hashLedgerRecord,
 } from "./integrity.js";
 
-/** Either kind of record that can live in the append-only ledger file. */
-type LedgerRecord = LedgerEntry | ApprovalEntry;
+/**
+ * Every kind of record that can live in the append-only ledger file. Records
+ * other than decisions carry a `kind`; a decision has none, which is how
+ * ledgers written before kinds existed still read.
+ */
+type LedgerRecord = LedgerEntry | ApprovalEntry | ApprovalRejectedEntry | PolicyChangeEntry;
 
 interface LedgerReadState {
   readonly records: readonly LedgerRecord[];
@@ -47,6 +53,18 @@ const DAY_MS = 24 * 60 * 60 * 1_000;
 
 function isApproval(record: LedgerRecord): record is ApprovalEntry {
   return (record as Partial<ApprovalEntry>).kind === "approval";
+}
+
+function isDecision(record: LedgerRecord): record is LedgerEntry {
+  return !("kind" in record);
+}
+
+function isRejection(record: LedgerRecord): record is ApprovalRejectedEntry {
+  return (record as Partial<ApprovalRejectedEntry>).kind === "approval_rejected";
+}
+
+function isPolicyChange(record: LedgerRecord): record is PolicyChangeEntry {
+  return (record as Partial<PolicyChangeEntry>).kind === "policy_change";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -116,6 +134,35 @@ function isApprovalEntry(value: unknown): value is ApprovalEntry {
   );
 }
 
+function isApprovalRejectedEntry(value: unknown): value is ApprovalRejectedEntry {
+  const integrity = isRecord(value) ? value["integrity"] : undefined;
+  return (
+    isRecord(value) &&
+    value["kind"] === "approval_rejected" &&
+    typeof value["attemptId"] === "string" &&
+    typeof value["decisionId"] === "string" &&
+    (value["verdict"] === "approved" || value["verdict"] === "denied") &&
+    (value["via"] === undefined || typeof value["via"] === "string") &&
+    typeof value["reason"] === "string" &&
+    typeof value["timestamp"] === "string" &&
+    (integrity === undefined || isLedgerIntegrity(integrity))
+  );
+}
+
+function isPolicyChangeEntry(value: unknown): value is PolicyChangeEntry {
+  const integrity = isRecord(value) ? value["integrity"] : undefined;
+  return (
+    isRecord(value) &&
+    value["kind"] === "policy_change" &&
+    typeof value["changeId"] === "string" &&
+    typeof value["timestamp"] === "string" &&
+    (value["previousHash"] === null || typeof value["previousHash"] === "string") &&
+    typeof value["policyHash"] === "string" &&
+    (value["fileModifiedAt"] === undefined || typeof value["fileModifiedAt"] === "string") &&
+    (integrity === undefined || isLedgerIntegrity(integrity))
+  );
+}
+
 function parseLedgerRecord(line: string, lineNumber: number): LedgerRecord {
   let parsed: unknown;
   try {
@@ -127,7 +174,14 @@ function parseLedgerRecord(line: string, lineNumber: number): LedgerRecord {
     );
   }
 
-  if (isApprovalEntry(parsed) || isLedgerEntry(parsed)) return parsed;
+  if (
+    isApprovalEntry(parsed) ||
+    isApprovalRejectedEntry(parsed) ||
+    isPolicyChangeEntry(parsed) ||
+    isLedgerEntry(parsed)
+  ) {
+    return parsed;
+  }
 
   throw new ShotokuError(
     "ledger_corrupt",
@@ -420,7 +474,7 @@ export async function withLedgerLock<T>(
 async function appendRecord(
   record: LedgerRecord,
   ledgerPath: string,
-  label: "decision" | "approval",
+  label: "decision" | "approval" | "approval refusal" | "policy change",
 ): Promise<void> {
   try {
     await ensureLedgerDir(ledgerPath);
@@ -458,6 +512,22 @@ export async function appendApproval(
   );
 }
 
+/** Appends a refused answer under the ledger lock. Safe to call from inside one. */
+export async function appendApprovalRejection(
+  entry: ApprovalRejectedEntry,
+  ledgerPath: string,
+): Promise<void> {
+  await withLedgerLock(ledgerPath, () => appendRecord(entry, ledgerPath, "approval refusal"));
+}
+
+/** Appends a policy change under the ledger lock. Safe to call from inside one. */
+export async function appendPolicyChange(
+  entry: PolicyChangeEntry,
+  ledgerPath: string,
+): Promise<void> {
+  await withLedgerLock(ledgerPath, () => appendRecord(entry, ledgerPath, "policy change"));
+}
+
 async function withIntegrity<T extends LedgerRecord>(
   entry: T,
   ledgerPath: string,
@@ -486,9 +556,7 @@ export async function readDecisions(
   options: ReadOptions = {},
 ): Promise<LedgerEntry[]> {
   const records = await readRecords(ledgerPath);
-  const entries = records.filter(
-    (record): record is LedgerEntry => !isApproval(record),
-  );
+  const entries = records.filter(isDecision);
 
   return entries.filter((entry) => {
     if (options.status && entry.response.status !== options.status) return false;
@@ -503,6 +571,36 @@ export async function readApprovals(
 ): Promise<ApprovalEntry[]> {
   const records = await readRecords(ledgerPath);
   return records.filter(isApproval);
+}
+
+/** Answers refused because their identity was not an approver. */
+export async function getApprovalRejections(
+  ledgerPath: string,
+): Promise<ApprovalRejectedEntry[]> {
+  return (await readRecords(ledgerPath)).filter(isRejection);
+}
+
+/** Every policy change the ledger recorded, oldest first. */
+export async function getPolicyChanges(ledgerPath: string): Promise<PolicyChangeEntry[]> {
+  return (await readRecords(ledgerPath)).filter(isPolicyChange);
+}
+
+/**
+ * The policy fingerprint the ledger saw last: the latest policy change, or a
+ * decision's `policyHash`, whichever comes later. Undefined for a ledger that
+ * never recorded one.
+ */
+function lastPolicyHash(records: readonly LedgerRecord[]): string | undefined {
+  for (let i = records.length - 1; i >= 0; i--) {
+    const record = records[i]!;
+    if (isPolicyChange(record)) return record.policyHash;
+    if (isDecision(record) && record.policyHash !== undefined) return record.policyHash;
+  }
+  return undefined;
+}
+
+export async function getLastPolicyHash(ledgerPath: string): Promise<string | undefined> {
+  return lastPolicyHash(await readRecords(ledgerPath));
 }
 
 export async function getDecisionById(
@@ -532,7 +630,7 @@ export async function getPendingApprovals(
 
   return records.filter(
     (record): record is LedgerEntry =>
-      !isApproval(record) &&
+      isDecision(record) &&
       record.response.status === "pending_approval" &&
       !actioned.has(record.decisionId),
   );
@@ -571,7 +669,7 @@ function deriveHumanVerdicts(records: readonly LedgerRecord[]): HumanVerdicts {
   const spent = new Set<string>();
 
   for (const record of records) {
-    if (isApproval(record)) continue;
+    if (!isDecision(record)) continue;
     decisions.set(record.decisionId, record);
     if (record.grant) spent.add(record.grant.approvalId);
   }
@@ -593,6 +691,7 @@ function deriveHumanVerdicts(records: readonly LedgerRecord[]): HumanVerdicts {
         decisionId: record.decisionId,
         deniedAt: record.timestamp,
         signature,
+        scope: denialScope(decision.request),
       });
       continue;
     }
@@ -647,7 +746,7 @@ export async function getLedgerSnapshot(
   const currency = options.currency?.toUpperCase();
 
   for (const record of records) {
-    if (isApproval(record)) continue;
+    if (!isDecision(record)) continue;
     if (!record.response.approved) continue;
     if (new Date(record.timestamp) < windowStart) continue;
 
