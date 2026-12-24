@@ -83,6 +83,7 @@ async function handleAuthorizeAction(
 
 async function handleGetDecision(
   args: Record<string, unknown>,
+  onlyActor: string | undefined,
 ): Promise<CallToolResult> {
   const { decisionId } = args;
   if (typeof decisionId !== "string" || !decisionId) {
@@ -92,16 +93,18 @@ async function handleGetDecision(
   const config = await loadConfig();
   const entry = await getDecisionById(config.ledgerPath, decisionId);
 
-  if (!entry) {
+  if (!entry || (onlyActor !== undefined && entry.request.actor !== onlyActor)) {
     return errorResult(`Decision "${decisionId}" not found.`);
   }
 
   return jsonResult({ decision: entry });
 }
 
-async function handleGetPendingApprovals(): Promise<CallToolResult> {
+async function handleGetPendingApprovals(onlyActor: string | undefined): Promise<CallToolResult> {
   const config = await loadConfig();
-  const pending = await getPendingApprovals(config.ledgerPath);
+  const pending = (await getPendingApprovals(config.ledgerPath)).filter(
+    (entry) => onlyActor === undefined || entry.request.actor === onlyActor,
+  );
 
   if (pending.length === 0) {
     return text("No pending approvals.");
@@ -138,10 +141,12 @@ export async function handleToolCall(
   name: string,
   args: Record<string, unknown>,
   actor: string,
+  ownDecisionsOnly = false,
 ): Promise<CallToolResult> {
+  const onlyActor = ownDecisionsOnly ? actor : undefined;
   if (name === "authorize_action") return handleAuthorizeAction(args, actor);
-  if (name === "get_decision") return handleGetDecision(args);
-  if (name === "get_pending_approvals") return handleGetPendingApprovals();
+  if (name === "get_decision") return handleGetDecision(args, onlyActor);
+  if (name === "get_pending_approvals") return handleGetPendingApprovals(onlyActor);
   if (name === "approve_decision") return handleApprovalAction(args, "approved", actor);
   if (name === "deny_decision") return handleApprovalAction(args, "denied", actor);
 

@@ -166,29 +166,6 @@ export async function connectUpstream(
   return { name: config.name, client, tools: listed.tools };
 }
 
-/**
- * Connect to every configured upstream. A server that fails to start is skipped
- * with a warning rather than taking the gateway down — its tools simply are not
- * exposed, which is the safe direction to fail.
- */
-export async function connectUpstreams(
-  configs: readonly UpstreamServerConfig[],
-): Promise<UpstreamConnection[]> {
-  const connections: UpstreamConnection[] = [];
-
-  for (const config of configs) {
-    try {
-      connections.push(await connectUpstream(config));
-    } catch (error) {
-      process.stderr.write(
-        `shotoku: could not connect upstream "${config.name}": ${errorMessage(error)}\n`,
-      );
-    }
-  }
-
-  return connections;
-}
-
 /** Forward an approved tool call to its upstream server. */
 export async function callUpstream(
   connection: UpstreamConnection,

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { preparePayPalUpstream, prepareUpstreams } from "../paypal-credentials.js";
+import { preparePayPalUpstream, prepareUpstream } from "../paypal-credentials.js";
 import type { UpstreamServerConfig } from "../upstream.js";
 
 const SECRET = "client-secret-DO-NOT-LEAK";
@@ -152,19 +152,18 @@ describe("preparePayPalUpstream", () => {
   });
 });
 
-describe("prepareUpstreams", () => {
+describe("prepareUpstream", () => {
   it("drops an upstream whose credentials fail, and says so", async () => {
     const { fetchImpl } = fakeFetch({ status: 401, body: { error_description: "Client Authentication failed" } });
     const warnings: string[] = [];
-    const other: UpstreamServerConfig = { name: "github", command: "x" };
 
-    const prepared = await prepareUpstreams(
-      [paypal({ PAYPAL_CLIENT_ID: "id", PAYPAL_CLIENT_SECRET: SECRET }), other],
+    const prepared = await prepareUpstream(
+      paypal({ PAYPAL_CLIENT_ID: "id", PAYPAL_CLIENT_SECRET: SECRET }),
       (m) => warnings.push(m),
       fetchImpl,
     );
 
-    expect(prepared).toEqual([other]);
+    expect(prepared).toBeUndefined();
     expect(warnings.join("\n")).toMatch(/tools are not exposed/);
     expect(warnings.join("\n")).not.toContain(SECRET);
   });
@@ -173,13 +172,13 @@ describe("prepareUpstreams", () => {
     const { fetchImpl } = fakeFetch(TOKEN_REPLY);
     const warnings: string[] = [];
 
-    const prepared = await prepareUpstreams(
-      [paypal({ PAYPAL_CLIENT_ID: "id", PAYPAL_CLIENT_SECRET: SECRET })],
+    const prepared = await prepareUpstream(
+      paypal({ PAYPAL_CLIENT_ID: "id", PAYPAL_CLIENT_SECRET: SECRET }),
       (m) => warnings.push(m),
       fetchImpl,
     );
 
-    expect(prepared[0]?.env?.["PAYPAL_ACCESS_TOKEN"]).toBe("A21.minted");
+    expect(prepared?.config.env?.["PAYPAL_ACCESS_TOKEN"]).toBe("A21.minted");
     expect(warnings.join("\n")).toMatch(/about 9h/);
   });
 });

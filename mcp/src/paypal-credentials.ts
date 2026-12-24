@@ -6,13 +6,13 @@ import type { UpstreamServerConfig } from "./upstream.js";
  * `@paypal/mcp` takes an access token, and a PayPal access token dies after
  * about nine hours, so a token pasted into a config file breaks the agent the
  * next day (or mid-demo). Given `PAYPAL_CLIENT_ID` and `PAYPAL_CLIENT_SECRET`
- * instead, Shotoku mints a fresh token each time it starts and hands the
- * upstream only that token: the client secret, which can mint more, never
+ * instead, Shotoku mints a fresh token each time it starts the upstream (and
+ * again before that token runs out, see `link.ts`) and hands it only that token: the client secret, which can mint more, never
  * reaches the upstream process. The pricer then reads the same token from the
  * prepared env, so its lookups see the same account.
  *
  * Shotoku keeps nothing: the credentials stay in the user's config file, the
- * token lives in memory for the life of the process.
+ * token lives in memory only.
  */
 
 export interface PreparedUpstream {
@@ -98,33 +98,27 @@ export async function preparePayPalUpstream(
 }
 
 /**
- * Prepares every upstream before it is spawned. One that cannot be prepared
- * is dropped with a warning, like an upstream that fails to start: its tools
- * are not exposed, which is the safe direction to fail.
+ * Prepares an upstream before it is spawned. Undefined, with a warning, when
+ * its credentials fail: like an upstream that does not start, its tools are
+ * not exposed, which is the safe direction to fail.
  */
-export async function prepareUpstreams(
-  configs: readonly UpstreamServerConfig[],
+export async function prepareUpstream(
+  config: UpstreamServerConfig,
   warn: (message: string) => void,
   fetchImpl: typeof fetch = fetch,
-): Promise<UpstreamServerConfig[]> {
-  const prepared: UpstreamServerConfig[] = [];
-  for (const config of configs) {
-    try {
-      const result = await preparePayPalUpstream(config, fetchImpl);
-      if (result.warning) warn(result.warning);
-      if (result.expiresInSeconds !== undefined) {
-        const hours = Math.floor(result.expiresInSeconds / 3600);
-        warn(
-          `server "${config.name}": minted a PayPal access token, valid for about ${hours}h. ` +
-            "Restart the agent host after that to get a new one.",
-        );
-      }
-      prepared.push(result.config);
-    } catch (error) {
-      warn(`${error instanceof Error ? error.message : String(error)} Its tools are not exposed.`);
+): Promise<PreparedUpstream | undefined> {
+  try {
+    const prepared = await preparePayPalUpstream(config, fetchImpl);
+    if (prepared.warning) warn(prepared.warning);
+    if (prepared.expiresInSeconds !== undefined) {
+      const hours = Math.floor(prepared.expiresInSeconds / 3600);
+      warn(`server "${config.name}": minted a PayPal access token, valid for about ${hours}h. Shotoku renews it.`);
     }
+    return prepared;
+  } catch (error) {
+    warn(`${error instanceof Error ? error.message : String(error)} Its tools are not exposed.`);
+    return undefined;
   }
-  return prepared;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

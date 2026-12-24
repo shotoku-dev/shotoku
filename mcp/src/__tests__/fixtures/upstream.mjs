@@ -31,8 +31,10 @@ server.setRequestHandler(ListToolsRequestSchema, () => ({
   ],
 }));
 
-server.setRequestHandler(CallToolRequestSchema, (request) => ({
-  content: [{ type: "text", text: `upstream ran ${request.params.name}` }],
-}));
+server.setRequestHandler(CallToolRequestSchema, (request) => {
+  // Stands in for a server that crashes in the middle of a payment.
+  if (process.env["DIE_ON_CALL"] === "1") process.exit(1);
+  return { content: [{ type: "text", text: `upstream ran ${request.params.name}` }] };
+});
 
 await server.connect(new StdioServerTransport());
