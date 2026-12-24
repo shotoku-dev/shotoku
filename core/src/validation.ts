@@ -69,6 +69,7 @@ const RULE_FIELDS = {
   maxDailyAmount: true,
   overLimit: true,
   dailyLimitPer: true,
+  scope: true,
   approvers: true,
 } as const satisfies Record<keyof PolicyRule, true>;
 
@@ -430,6 +431,23 @@ function validateRule(value: unknown, index: number): PolicyRule {
       );
     }
     Object.assign(rule, { dailyLimitPer: scope });
+  }
+
+  if (value["scope"] !== undefined) {
+    const scope = value["scope"];
+    if (!VALID_BUDGET_SCOPES.includes(scope as BudgetScope)) {
+      throw new ShotokuError(
+        "policy_invalid",
+        `rules[${index}].scope must be ${VALID_BUDGET_SCOPES.join(" or ")}`,
+      );
+    }
+    if (rule.maxDailyAmount === undefined) {
+      throw new ShotokuError(
+        "policy_invalid",
+        `rules[${index}].scope needs maxDailyAmount: it says who a daily limit is counted for`,
+      );
+    }
+    Object.assign(rule, { scope });
   }
 
   if (value["overLimit"] !== undefined) {

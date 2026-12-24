@@ -209,12 +209,23 @@ function evaluateRules(
 
   const dailyLimit = matchedRule.maxDailyAmount;
   const perRecipient = matchedRule.dailyLimitPer === "recipient";
+  const shared = matchedRule.scope === "shared";
   // Fail closed, like an unknown amount: a per-counterparty ceiling with no
   // counterparty to count against is no ceiling at all.
   const recipientUnknown =
     perRecipient && (request.recipient === undefined || ledger.recipientTotals === undefined);
+  const sharedTotalsUnknown =
+    shared && !perRecipient && ledger.actorResourceTotals === undefined;
+  const sharedBy =
+    matchedRule.actor === undefined ? "all agents" : `all agents matching "${matchedRule.actor}"`;
 
-  if (dailyLimit !== undefined && recipientUnknown) {
+  if (dailyLimit !== undefined && sharedTotalsUnknown) {
+    held.push("maxDailyAmount");
+    reasons.push({
+      type: "escalated",
+      text: `Shared totals are unavailable; the ${money(dailyLimit)} daily limit for ${sharedBy} cannot be checked`,
+    });
+  } else if (dailyLimit !== undefined && recipientUnknown) {
     const lead =
       request.recipient === undefined
         ? "Counterparty unknown"
@@ -226,8 +237,9 @@ function evaluateRules(
     });
   } else if (dailyLimit !== undefined) {
     const limit = money(dailyLimit);
-    const spentMicros =
-      perRecipient && request.recipient !== undefined && ledger.recipientTotals !== undefined
+    const spentMicros = shared
+      ? sharedSpend(request, matchedRule, ledger, perRecipient)
+      : perRecipient && request.recipient !== undefined && ledger.recipientTotals !== undefined
         ? (ledger.recipientTotals[
             recipientTotalKey(request.actor, request.resource, request.recipient)
           ] ?? 0)
@@ -235,8 +247,8 @@ function evaluateRules(
     const incomingMicros = toMicros(amount ?? 0);
     const limitMicros = toMicros(dailyLimit);
     const totalMicros = spentMicros + incomingMicros;
-    const to = perRecipient ? ` to ${request.recipient}` : "";
-    const forRecipient = perRecipient ? ` for ${request.recipient}` : "";
+    const to = `${perRecipient ? ` to ${request.recipient}` : ""}${shared ? `, for ${sharedBy},` : ""}`;
+    const forRecipient = `${perRecipient ? ` for ${request.recipient}` : ""}${shared ? `, shared by ${sharedBy}` : ""}`;
 
     if (totalMicros > limitMicros) {
       const verdict = exceeded(
@@ -255,6 +267,38 @@ function evaluateRules(
 
   if (held.length > 0) return { status: "pending_approval", reasons, held };
   return { status: matchedRule.verdict, reasons };
+}
+
+/**
+ * Today's approved spend on this resource (and counterparty, per recipient) by
+ * every agent the rule's `actor` matches, the requester included. Summed from
+ * the per-actor totals, so it is what the ledger says, whoever wrote it.
+ */
+function sharedSpend(
+  request: AuthorizeRequest,
+  rule: PolicyRule,
+  ledger: LedgerSnapshot,
+  perRecipient: boolean,
+): number {
+  const pattern = rule.actor ?? "*";
+  let micros = 0;
+
+  if (perRecipient) {
+    const recipient = normalizeRecipient(request.recipient ?? "");
+    for (const [key, spent] of Object.entries(ledger.recipientTotals ?? {})) {
+      const [actor, resource, to] = JSON.parse(key) as [string, string, string];
+      if (resource === request.resource && to === recipient && patternMatches(pattern, actor)) {
+        micros += spent;
+      }
+    }
+    return micros;
+  }
+
+  for (const [key, spent] of Object.entries(ledger.actorResourceTotals ?? {})) {
+    const [actor, resource] = JSON.parse(key) as [string, string];
+    if (resource === request.resource && patternMatches(pattern, actor)) micros += spent;
+  }
+  return micros;
 }
 
 /**

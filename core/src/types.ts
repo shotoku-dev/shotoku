@@ -265,6 +265,14 @@ export interface PolicyRule {
   readonly dailyLimitPer?: DailyLimitScope;
 
   /**
+   * Whose spend `maxDailyAmount` counts. `per_actor` (the default): the
+   * requesting agent's alone. `shared`: every agent this rule's `actor`
+   * matches (all agents, without one) draws on the same daily limit, per
+   * resource or, with `dailyLimitPer: recipient`, per counterparty.
+   */
+  readonly scope?: BudgetScope;
+
+  /**
    * Who may answer a request this rule sends to a human: role names from the
    * policy's `roles`, or identities as approvals record them in `via`
    * (`telegram:<id>`, `cli:<user>@<host>`, `dashboard:<name>`…). Checked by
@@ -406,6 +414,13 @@ export interface LedgerSnapshot {
    * such a request is held for a human rather than checked against nothing.
    */
   readonly recipientTotals?: Readonly<Record<string, number>>;
+
+  /**
+   * Approved spend per actor and resource, in micro-units, keyed by
+   * `actorResourceKey()`. Needed by a rule with `scope: shared`; when absent,
+   * such a request is held for a human.
+   */
+  readonly actorResourceTotals?: Readonly<Record<string, number>>;
 
   /** Human denials not superseded by a later approval of the same request. */
   readonly openDenials?: readonly OpenDenial[];

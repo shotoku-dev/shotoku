@@ -26,7 +26,7 @@ import { ShotokuError, errorMessage } from "./errors.js";
 import { isAuthorizationStatus } from "./validation.js";
 import { canonicalizeLedgerPath } from "./paths.js";
 import { denialScope, grantSignature } from "./grant.js";
-import { recipientTotalKey } from "./recipient.js";
+import { actorResourceKey, recipientTotalKey } from "./recipient.js";
 import { checkAnchor, readAnchor, writeAnchor, type ChainPosition } from "./anchor.js";
 import {
   LEDGER_GENESIS_HASH,
@@ -1028,6 +1028,7 @@ export async function getLedgerSnapshot(
   // "constructor" must be just another agent.
   const actorTotals: Record<string, number> = Object.create(null);
   const recipientTotals: Record<string, number> = Object.create(null);
+  const actorResourceTotals: Record<string, number> = Object.create(null);
   const currency = options.currency?.toUpperCase();
 
   for (const record of records) {
@@ -1051,6 +1052,8 @@ export async function getLedgerSnapshot(
     // text, so splitting "a|b|c" back into its parts is ambiguous.
     actorTotals[record.request.actor] =
       (actorTotals[record.request.actor] ?? 0) + micros;
+    const pairKey = actorResourceKey(record.request.actor, record.request.resource);
+    actorResourceTotals[pairKey] = (actorResourceTotals[pairKey] ?? 0) + micros;
 
     if (record.request.recipient !== undefined) {
       const recipientKey = recipientTotalKey(
@@ -1069,6 +1072,7 @@ export async function getLedgerSnapshot(
     dailyTotals,
     actorTotals,
     recipientTotals,
+    actorResourceTotals,
     windowStart: windowStart.toISOString(),
     openGrants: verdicts.grants,
     openDenials: verdicts.denials,
