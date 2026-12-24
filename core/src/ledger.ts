@@ -2,12 +2,12 @@ import {
   appendFile,
   mkdir,
   open,
-  readFile,
   stat,
   unlink,
 } from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { dirname } from "node:path";
+import type { Stats } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { toMicros } from "./money.js";
 import type {
@@ -253,19 +253,151 @@ function emptyLedgerState(anchored: LedgerIntegrityReport["anchor"]): LedgerRead
   };
 }
 
-async function readLedgerFile(ledgerPath: string): Promise<string | undefined> {
+/**
+ * What a process has already read and verified of a ledger file, so the next
+ * read only has to parse and verify what was appended since. Finding 9: every
+ * decision used to reread and rehash the whole file, twice, so a call took
+ * three times longer at 1,500 records than on an empty ledger.
+ *
+ * Nothing here is a source of truth. It holds the records exactly as parsed
+ * from the file; every total is still computed from them, and a process that
+ * starts over rebuilds the same state from the file alone.
+ */
+interface VerifiedLedger {
+  /** `dev:ino` of the file read: a replaced file is read again in full. */
+  readonly identity: string;
+  /** Bytes covered, up to and including the last committed newline. */
+  readonly size: number;
+  /** Lines covered, blank ones included, for line numbers in errors. */
+  readonly lineCount: number;
+  readonly mtimeMs: number;
+  /** Changed by any write or metadata change, and cannot be set back by utimes. */
+  readonly ctimeMs: number;
+  /** When the whole file was last verified, for the periodic full pass. */
+  readonly fullyVerifiedAt: number;
+  readonly records: readonly LedgerRecord[];
+  readonly positions: readonly ChainPosition[];
+  readonly headHash: string;
+  readonly chained: boolean;
+  readonly legacyRecordCount: number;
+}
+
+/**
+ * The cache trusts growth: if a file only got longer, the bytes it had are
+ * assumed unchanged and only the new ones are verified. An edit of the same
+ * length followed by an append is therefore caught by this full pass, by the
+ * next process that starts, or by `shotoku snapshot verify`, not at once.
+ */
+const LEDGER_FULL_VERIFY_MS = 5 * 60_000;
+
+const verifiedLedgers = new Map<string, VerifiedLedger>();
+
+const counters = { recordsVerified: 0, fullReads: 0 };
+
+/** How much verification this process has done. For tests and diagnostics. */
+export function ledgerReadCounters(): { readonly recordsVerified: number; readonly fullReads: number } {
+  return { ...counters };
+}
+
+interface ChainProgress {
+  records: LedgerRecord[];
+  positions: ChainPosition[];
+  headHash: string;
+  chained: boolean;
+  legacyRecordCount: number;
+}
+
+/**
+ * Parses and verifies committed lines (each ending in a newline), continuing
+ * the chain from `progress`, which it extends in place. `firstLine` is the
+ * 1-based line number of the first line, for error messages.
+ */
+function verifyLines(text: string, firstLine: number, progress: ChainProgress): void {
+  const lines = text.split("\n");
+  // The text ends in a newline, so the last element is always empty.
+  for (let i = 0; i < lines.length - 1; i += 1) {
+    const line = lines[i]?.trim();
+    if (!line) continue;
+    const lineNumber = firstLine + i;
+
+    const record = parseLedgerRecord(line, lineNumber);
+    const integrity = verifyRecordIntegrity(
+      record,
+      progress.records.length + 1,
+      progress.headHash,
+      lineNumber,
+    );
+    counters.recordsVerified += 1;
+
+    // Records without integrity data are legacy only as a prefix, from before
+    // the chain existed. After the first chained record, a record without it
+    // is one whose fields were stripped.
+    if (integrity.legacy && progress.chained) {
+      throw new ShotokuError(
+        "ledger_corrupt",
+        `Ledger is corrupt at line ${lineNumber}: record has no integrity data, but earlier records are chained`,
+      );
+    }
+    if (!integrity.legacy) progress.chained = true;
+
+    progress.headHash = integrity.hash;
+    if (integrity.legacy) progress.legacyRecordCount += 1;
+    progress.positions.push({
+      sequence: progress.records.length + 1,
+      writtenHash: record.integrity?.hash,
+    });
+    progress.records.push(record);
+  }
+}
+
+function countNewlines(text: string): number {
+  let count = 0;
+  for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) count += 1;
+  return count;
+}
+
+async function statLedger(ledgerPath: string): Promise<Stats | undefined> {
   try {
-    return await readFile(ledgerPath, "utf8");
+    return await stat(ledgerPath);
   } catch (error) {
-    const code = typeof error === "object" && error !== null
-      ? (error as { readonly code?: unknown }).code
-      : undefined;
+    const code = (error as { readonly code?: unknown } | null)?.code;
     if (code === "ENOENT") return undefined;
     throw new ShotokuError(
       "ledger_read_failed",
       `Could not read ledger "${ledgerPath}": ${errorMessage(error)}`,
     );
   }
+}
+
+/** Bytes of the file from `start` to its end. */
+async function readFrom(ledgerPath: string, start: number): Promise<Buffer> {
+  try {
+    const handle = await open(ledgerPath, "r");
+    try {
+      const { size } = await handle.stat();
+      const buffer = Buffer.alloc(Math.max(0, size - start));
+      let offset = 0;
+      while (offset < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, start + offset);
+        if (bytesRead === 0) break;
+        offset += bytesRead;
+      }
+      return buffer.subarray(0, offset);
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    throw new ShotokuError(
+      "ledger_read_failed",
+      `Could not read ledger "${ledgerPath}": ${errorMessage(error)}`,
+    );
+  }
+}
+
+/** The committed part of `bytes`: up to and including its last newline. */
+function committedPart(bytes: Buffer): Buffer {
+  const end = bytes.lastIndexOf(0x0a);
+  return end === -1 ? bytes.subarray(0, 0) : bytes.subarray(0, end + 1);
 }
 
 /**
@@ -279,72 +411,171 @@ async function readLedgerFile(ledgerPath: string): Promise<string | undefined> {
  * committed, carries no integrity claim, and is not part of the chain. Any
  * newline-terminated record that fails to parse or verify is real corruption
  * and still throws.
+ *
+ * `full` skips what this process already verified, for the integrity report.
  */
-async function readLedgerState(ledgerPath: string): Promise<LedgerReadState> {
+async function readLedgerState(
+  ledgerPath: string,
+  options: { readonly full?: boolean } = {},
+): Promise<LedgerReadState> {
   // Before the file, never after: see readAnchor.
   const anchor = await readAnchor(ledgerPath);
   const anchorState = anchor === undefined ? "missing" : anchor.signature ? "signed" : "unsigned";
+  const key = resolve(ledgerPath);
 
-  let raw = await readLedgerFile(ledgerPath);
-
-  if (raw !== undefined && raw.length > 0 && !raw.endsWith("\n")) {
-    await sleep(LEDGER_TORN_READ_RETRY_MS);
-    raw = await readLedgerFile(ledgerPath);
+  let info = await statLedger(ledgerPath);
+  if (info !== undefined && info.size > 0) {
+    // A torn final line: give the writer a moment before reading.
+    const last = await readFrom(ledgerPath, info.size - 1);
+    if (last.length > 0 && last[0] !== 0x0a) {
+      await sleep(LEDGER_TORN_READ_RETRY_MS);
+      info = await statLedger(ledgerPath);
+    }
   }
 
-  if (raw === undefined || !raw.trim()) {
+  if (info === undefined) {
+    verifiedLedgers.delete(key);
     if (anchor !== undefined) checkAnchor(ledgerPath, anchor, []);
     return emptyLedgerState(anchorState);
   }
 
-  const records: LedgerRecord[] = [];
-  const positions: ChainPosition[] = [];
-  let chained = false;
-  const lines = raw.split("\n");
-  const lastLineIsUncommitted = !raw.endsWith("\n");
-  let previousHash = LEDGER_GENESIS_HASH;
-  let legacyRecordCount = 0;
+  const identity = `${info.dev}:${info.ino}`;
+  const known = options.full ? undefined : verifiedLedgers.get(key);
+  const usable =
+    known !== undefined &&
+    known.identity === identity &&
+    Date.now() - known.fullyVerifiedAt < LEDGER_FULL_VERIFY_MS &&
+    (info.size > known.size ||
+      (info.size === known.size && info.mtimeMs === known.mtimeMs && info.ctimeMs === known.ctimeMs));
 
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]?.trim();
-    if (!line) continue;
-    if (lastLineIsUncommitted && i === lines.length - 1) continue;
-
-    const record = parseLedgerRecord(line, i + 1);
-    const integrity = verifyRecordIntegrity(
-      record,
-      records.length + 1,
-      previousHash,
-      i + 1,
-    );
-
-    // Records without integrity data are legacy only as a prefix, from before
-    // the chain existed. After the first chained record, a record without it
-    // is one whose fields were stripped.
-    if (integrity.legacy && chained) {
-      throw new ShotokuError(
-        "ledger_corrupt",
-        `Ledger is corrupt at line ${i + 1}: record has no integrity data, but earlier records are chained`,
-      );
-    }
-    if (!integrity.legacy) chained = true;
-
-    previousHash = integrity.hash;
-    if (integrity.legacy) legacyRecordCount += 1;
-    positions.push({ sequence: records.length + 1, writtenHash: record.integrity?.hash });
-    records.push(record);
+  let state: VerifiedLedger | undefined;
+  if (usable) {
+    state = await extendVerified(ledgerPath, known, info, identity);
   }
+  // Anything else (first read, a file that shrank, changed in place, was
+  // replaced, or did not extend cleanly) is read and verified in full. If it is
+  // corrupt, that read throws.
+  state ??= await verifyWhole(ledgerPath, info, identity);
+  verifiedLedgers.set(key, state);
 
-  if (anchor !== undefined) checkAnchor(ledgerPath, anchor, positions);
+  if (anchor !== undefined) checkAnchor(ledgerPath, anchor, state.positions);
+  if (state.records.length === 0) return emptyLedgerState(anchorState);
 
   return {
-    records,
+    records: state.records,
     report: {
-      recordCount: records.length,
-      legacyRecordCount,
-      headHash: previousHash,
+      recordCount: state.records.length,
+      legacyRecordCount: state.legacyRecordCount,
+      headHash: state.headHash,
       anchor: anchorState,
     },
+  };
+}
+
+/**
+ * Brings the verified state up to date with a record this process just
+ * appended under the lock, so the next read starts from the file as it is
+ * now. Without it, the state would lag one append behind, and an edit of the
+ * same length made after that append would look like growth. If the file is
+ * not exactly the old state plus this line, the state is dropped and the next
+ * read verifies everything.
+ */
+async function noteOwnAppend(ledgerPath: string, line: string): Promise<void> {
+  // Parsed back from the line written, so it is exactly what a reader of the
+  // file gets (no undefined fields, same key order).
+  const record = parseLedgerRecord(line.trim(), 0);
+  const bytes = Buffer.byteLength(line, "utf8");
+  const key = resolve(ledgerPath);
+  const known = verifiedLedgers.get(key);
+  const info = await statLedger(ledgerPath).catch(() => undefined);
+  if (
+    known === undefined ||
+    info === undefined ||
+    `${info.dev}:${info.ino}` !== known.identity ||
+    info.size !== known.size + bytes ||
+    record.integrity?.sequence !== known.records.length + 1
+  ) {
+    verifiedLedgers.delete(key);
+    return;
+  }
+  verifiedLedgers.set(key, {
+    ...known,
+    size: info.size,
+    lineCount: known.lineCount + 1,
+    mtimeMs: info.mtimeMs,
+    ctimeMs: info.ctimeMs,
+    records: [...known.records, record],
+    positions: [
+      ...known.positions,
+      { sequence: record.integrity.sequence, writtenHash: record.integrity.hash },
+    ],
+    headHash: record.integrity.hash,
+    chained: true,
+  });
+}
+
+async function verifyWhole(ledgerPath: string, info: Stats, identity: string): Promise<VerifiedLedger> {
+  counters.fullReads += 1;
+  const committed = committedPart(await readFrom(ledgerPath, 0));
+  const progress: ChainProgress = {
+    records: [],
+    positions: [],
+    headHash: LEDGER_GENESIS_HASH,
+    chained: false,
+    legacyRecordCount: 0,
+  };
+  const text = committed.toString("utf8");
+  verifyLines(text, 1, progress);
+  return {
+    identity,
+    size: committed.length,
+    lineCount: countNewlines(text),
+    mtimeMs: info.mtimeMs,
+    ctimeMs: info.ctimeMs,
+    fullyVerifiedAt: Date.now(),
+    ...progress,
+  };
+}
+
+/**
+ * Verifies only what was appended after `known`, or returns undefined when the
+ * new bytes do not continue it cleanly, so the caller reads it all.
+ */
+async function extendVerified(
+  ledgerPath: string,
+  known: VerifiedLedger,
+  info: Stats,
+  identity: string,
+): Promise<VerifiedLedger | undefined> {
+  if (info.size === known.size) return known;
+
+  // Start on the newline that ended the last record already verified: if it
+  // is no longer there, the file did not just grow.
+  const bytes = await readFrom(ledgerPath, known.size - 1);
+  if (known.size > 0 && bytes[0] !== 0x0a) return undefined;
+  const appended = committedPart(known.size > 0 ? bytes.subarray(1) : bytes);
+
+  const progress: ChainProgress = {
+    records: [...known.records],
+    positions: [...known.positions],
+    headHash: known.headHash,
+    chained: known.chained,
+    legacyRecordCount: known.legacyRecordCount,
+  };
+  const text = appended.toString("utf8");
+  try {
+    verifyLines(text, known.lineCount + 1, progress);
+  } catch {
+    return undefined;
+  }
+  return {
+    identity,
+    size: known.size + appended.length,
+    lineCount: known.lineCount + countNewlines(text),
+    mtimeMs: info.mtimeMs,
+    ctimeMs: info.ctimeMs,
+    fullyVerifiedAt: known.fullyVerifiedAt,
+    ...progress,
   };
 }
 
@@ -412,6 +643,57 @@ export async function withLedgerLock<T>(
   nested.add(canonical);
   const run = (): Promise<T> => heldLocks.run(nested, operation);
 
+  // Callers in this process wait their turn here, in order, rather than all
+  // polling the lockfile every 25 ms: six calls at once used to take up to
+  // six polling rounds each. The lockfile still excludes other processes.
+  return inProcessTurn(canonical, () => withFileLock(ledgerPath, canonical, run));
+}
+
+/** Tail of the queue of callers in this process, per canonical ledger path. */
+const processQueues = new Map<string, Promise<void>>();
+
+async function inProcessTurn<T>(canonical: string, operation: () => Promise<T>): Promise<T> {
+  const previous = processQueues.get(canonical) ?? Promise.resolve();
+  let release!: () => void;
+  const mine = new Promise<void>((resolveTurn) => {
+    release = resolveTurn;
+  });
+  const tail = previous.then(() => mine);
+  processQueues.set(canonical, tail);
+
+  // The same timeout as the lockfile: a caller stuck behind a holder that
+  // never finishes fails, closed, instead of waiting forever.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const waited = await Promise.race([
+    previous.then(() => true),
+    new Promise<false>((resolveTimeout) => {
+      timer = setTimeout(() => resolveTimeout(false), LEDGER_LOCK_TIMEOUT_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+
+  if (!waited) {
+    // Keep the queue in order: release our turn once the holder finishes.
+    void previous.then(release);
+    throw new ShotokuError(
+      "ledger_lock_timeout",
+      "Timed out waiting for the ledger: another call in this process holds it.",
+    );
+  }
+
+  try {
+    return await operation();
+  } finally {
+    release();
+    if (processQueues.get(canonical) === tail) processQueues.delete(canonical);
+  }
+}
+
+async function withFileLock<T>(
+  ledgerPath: string,
+  canonical: string,
+  run: () => Promise<T>,
+): Promise<T> {
   const lockPath = `${canonical}.lock`;
   const start = Date.now();
   let lastCode: unknown;
@@ -479,7 +761,9 @@ async function appendRecord(
   try {
     await ensureLedgerDir(ledgerPath);
     const chained = await withIntegrity(record, ledgerPath);
-    await appendFile(ledgerPath, `${JSON.stringify(chained)}\n`, "utf8");
+    const line = `${JSON.stringify(chained)}\n`;
+    await appendFile(ledgerPath, line, "utf8");
+    await noteOwnAppend(ledgerPath, line);
     // After the append, never before: a reader that sees the new anchor must
     // find the record it names.
     await writeAnchor(ledgerPath, chained.integrity.sequence, chained.integrity.hash);
@@ -639,7 +923,8 @@ export async function getPendingApprovals(
 export async function getLedgerIntegrity(
   ledgerPath: string,
 ): Promise<LedgerIntegrityReport> {
-  return (await readLedgerState(ledgerPath)).report;
+  // In full, every time: this is what `snapshot verify` and `doctor` trust.
+  return (await readLedgerState(ledgerPath, { full: true })).report;
 }
 
 /**
