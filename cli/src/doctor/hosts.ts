@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join, parse } from "node:path";
-import { errorCode } from "@shotoku/core";
+import { AGENT_TOKEN_PREFIX, errorCode } from "@shotoku/core";
 
 /**
  * Finds the Shotoku MCP servers registered with the agent hosts on this machine.
@@ -21,6 +21,15 @@ export interface ServerEntry {
   readonly command: string;
   readonly args: readonly string[];
   readonly env: Readonly<Record<string, string>>;
+  /** Set when the server is reached at an address instead of started. */
+  readonly url?: string;
+  readonly authorization?: string;
+}
+
+/** A Shotoku that runs on its own (`shotoku-mcp serve`), and the token this agent has for it. */
+export interface ShotokuServer {
+  readonly url: string;
+  readonly token: string;
 }
 
 export interface ShotokuEntry {
@@ -32,7 +41,10 @@ export interface ShotokuEntry {
 }
 
 export interface HostScan {
+  /** Shotoku started by the host, as the agent's own user. */
   readonly entries: readonly ShotokuEntry[];
+  /** Shotoku running on its own. */
+  readonly servers: readonly ShotokuServer[];
   /** Host configs that exist and are not valid JSON. */
   readonly unreadable: readonly string[];
 }
@@ -48,7 +60,10 @@ export function serversOf(config: unknown): ServerEntry[] {
 
   return Object.entries(servers).flatMap(([name, server]) => {
     if (!isRecord(server)) return [];
-    const { command, args, env } = server;
+    const { command, args, env, url, headers } = server;
+    const authorization = isRecord(headers)
+      ? Object.entries(headers).find(([header]) => header.toLowerCase() === "authorization")?.[1]
+      : undefined;
     return [
       {
         name,
@@ -59,6 +74,8 @@ export function serversOf(config: unknown): ServerEntry[] {
               Object.entries(env).filter((pair): pair is [string, string] => typeof pair[1] === "string"),
             )
           : {},
+        ...(typeof url === "string" ? { url } : {}),
+        ...(typeof authorization === "string" ? { authorization } : {}),
       },
     ];
   });
@@ -69,6 +86,23 @@ function isShotoku(server: ServerEntry): boolean {
     [server.command, ...server.args].some((part) => part.includes("shotoku-mcp")) ||
     Object.keys(server.env).some((name) => name.startsWith("SHOTOKU_"))
   );
+}
+
+/** The address `shotoku-mcp connect` uses when SHOTOKU_URL is not set. */
+const DEFAULT_URL = "http://127.0.0.1:8787/mcp";
+
+/**
+ * The running Shotoku an entry points at, if it does: by address with an agent
+ * token, or through `shotoku-mcp connect`. Hosts allow `${NAME}` in place of a
+ * value, so a token need not be written in the file.
+ */
+function runningServer(server: ServerEntry, env: Machine["env"]): ShotokuServer | undefined {
+  const expand = (value: string): string => value.replace(/\$\{(\w+)\}/g, (_, name: string) => env[name] ?? "");
+  const url = expand(server.url ?? server.env["SHOTOKU_URL"] ?? DEFAULT_URL);
+  const token = expand(
+    server.url === undefined ? (server.env["SHOTOKU_TOKEN"] ?? "") : (server.authorization ?? "").replace(/^Bearer /i, ""),
+  );
+  return token.startsWith(AGENT_TOKEN_PREFIX) && URL.canParse(url) ? { url, token } : undefined;
 }
 
 /**
@@ -101,6 +135,7 @@ function hostConfigs(machine: Machine): { readonly file: string; readonly cwd: s
 
 export async function findShotokuEntries(machine: Machine): Promise<HostScan> {
   const entries: ShotokuEntry[] = [];
+  const servers = new Map<string, ShotokuServer>();
   const unreadable: string[] = [];
 
   for (const { file, cwd } of hostConfigs(machine)) {
@@ -115,7 +150,9 @@ export async function findShotokuEntries(machine: Machine): Promise<HostScan> {
 
     const add = (from: unknown, directory: string): void => {
       for (const server of serversOf(from)) {
-        if (isShotoku(server)) entries.push({ file, cwd: directory, env: server.env });
+        const running = runningServer(server, machine.env);
+        if (running) servers.set(`${running.url} ${running.token}`, running);
+        else if (isShotoku(server)) entries.push({ file, cwd: directory, env: server.env });
       }
     };
     add(config, cwd);
@@ -126,5 +163,5 @@ export async function findShotokuEntries(machine: Machine): Promise<HostScan> {
     }
   }
 
-  return { entries, unreadable };
+  return { entries, servers: [...servers.values()], unreadable };
 }

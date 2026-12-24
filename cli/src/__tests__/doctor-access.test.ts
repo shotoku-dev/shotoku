@@ -2,13 +2,36 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { chmod, mkdir, mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { probeRead, probeWrite } from "../doctor/access.js";
+import { probeRead, probeWrite, replaceableFolder } from "../doctor/access.js";
 import { CANNOT_LOCK, lockFolder } from "./lock-folder.js";
 
 let dir: string;
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "shotoku-doctor-access-"));
+});
+
+describe("replaceableFolder", () => {
+  /** Locking the folder is no use if the one above it belongs to the agent. */
+  it.skipIf(CANNOT_LOCK)("finds a folder of ours above a locked one, and moves nothing", async () => {
+    const locked = join(dir, "outer", "shotoku");
+    await mkdir(locked, { recursive: true });
+    const file = join(locked, "policy.yaml");
+    await writeFile(file, "rules: []\n", "utf8");
+    const unlock = await lockFolder(locked);
+    try {
+      expect(await probeWrite(file)).toBe("refused");
+      expect(await replaceableFolder(file)).toMatch(/shotoku$|outer$/);
+    } finally {
+      await unlock();
+    }
+    expect(await readFile(file, "utf8")).toBe("rules: []\n");
+  });
+
+  it.skipIf(CANNOT_LOCK)("finds none above a program of the system", async () => {
+    const system = process.platform === "win32" ? "C:\\Windows\\System32\\cmd.exe" : "/usr/bin/env";
+    expect(await replaceableFolder(system)).toBeUndefined();
+  });
 });
 
 describe("probeRead / probeWrite", () => {

@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { open, unlink } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, open, rename, stat, unlink } from "node:fs/promises";
+import { platform } from "node:os";
 import { dirname, join } from "node:path";
 import { errorCode } from "@shotoku/core";
 
@@ -14,6 +16,8 @@ export type Access = "granted" | "refused" | "missing";
 
 const REFUSED: ReadonlySet<string | undefined> = new Set(["EACCES", "EPERM", "EROFS"]);
 const MISSING: ReadonlySet<string | undefined> = new Set(["ENOENT", "ENOTDIR"]);
+/** In use, like a running program. Permission is checked first, so it was given. */
+const BUSY: ReadonlySet<string | undefined> = new Set(["EBUSY", "ETXTBSY"]);
 
 async function tryOpen(path: string, flags: "r" | "r+" | "wx"): Promise<Access> {
   try {
@@ -22,6 +26,7 @@ async function tryOpen(path: string, flags: "r" | "r+" | "wx"): Promise<Access> 
     return "granted";
   } catch (error) {
     const code = errorCode(error);
+    if (BUSY.has(code)) return "granted";
     if (REFUSED.has(code)) return "refused";
     if (MISSING.has(code)) return "missing";
     throw error;
@@ -52,4 +57,36 @@ export async function probeWrite(path: string): Promise<Access> {
   if (file === "granted") return file;
   const folder = await probeCreate(dirname(path));
   return folder === "granted" ? folder : file;
+}
+
+/** Whether the current user can move this folder away and put another in its place. */
+async function canReplace(folder: string): Promise<boolean> {
+  try {
+    if (platform() === "win32") {
+      // Moving a folder onto itself needs the same right, and changes nothing.
+      await rename(folder, folder);
+      return true;
+    }
+    const parent = dirname(folder);
+    await access(parent, constants.W_OK | constants.X_OK);
+    // In a sticky folder such as /tmp, only the owner of an entry can move it.
+    const [above, own] = await Promise.all([stat(parent), stat(folder)]);
+    const user = process.getuid?.();
+    const sticky = (above.mode & 0o1000) !== 0;
+    return !sticky || user === 0 || user === own.uid || user === above.uid;
+  } catch (error) {
+    return BUSY.has(errorCode(error));
+  }
+}
+
+/**
+ * The folder above a protected file that the current user can replace, if any.
+ * Locking a file is not enough when it lies in a folder of the agent's: the
+ * whole folder can be moved away and another one put where Shotoku looks.
+ */
+export async function replaceableFolder(path: string): Promise<string | undefined> {
+  for (let folder = dirname(path); folder !== dirname(folder); folder = dirname(folder)) {
+    if (await canReplace(folder)) return folder;
+  }
+  return undefined;
 }

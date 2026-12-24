@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { userInfo } from "node:os";
-import { isAbsolute } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
@@ -107,9 +107,9 @@ export async function startServe(options: ServeOptions): Promise<RunningServer> 
     });
   });
 
-  await new Promise<void>((resolve, reject) => {
+  await new Promise<void>((listening, reject) => {
     http.once("error", reject);
-    http.listen(port, HOST, resolve);
+    http.listen(port, HOST, listening);
   });
   const address = http.address();
   if (address !== null && typeof address === "object") port = address.port;
@@ -117,8 +117,8 @@ export async function startServe(options: ServeOptions): Promise<RunningServer> 
   return {
     port,
     close: () =>
-      new Promise((resolve) => {
-        http.close(() => resolve());
+      new Promise((closed) => {
+        http.close(() => closed());
         http.closeAllConnections();
       }),
   };
@@ -166,7 +166,7 @@ export function guardedFiles(setup: Pick<Setup, "config" | "upstreams">, agents:
     ...setup.upstreams.flatMap(({ command, args = [] }) => [command, ...args.filter((arg) => SCRIPT.test(arg))]),
   ]);
   return [
-    ...(upstreamsPath ? [{ subject: "Upstream keys", path: upstreamsPath } as const] : []),
+    ...(upstreamsPath ? [{ subject: "Upstream keys", path: resolve(upstreamsPath) } as const] : []),
     { subject: "Policy", path: setup.config.policyPath },
     { subject: "Ledger", path: setup.config.ledgerPath },
     { subject: "Agent tokens", path: agents },
@@ -197,7 +197,15 @@ export async function runServe(): Promise<void> {
 
   try {
     const port = portFromEnv();
-    const { home, policy } = await resolveShotokuPaths();
+    // Files are looked up from the current folder first, and the server may be
+    // started from one of the agent's. From here on, that folder is its home.
+    const { home } = await resolveShotokuPaths();
+    try {
+      process.chdir(home);
+    } catch {
+      return refuse(`The Shotoku home "${home}" cannot be opened. Create it, or set SHOTOKU_HOME.`);
+    }
+    const { policy } = await resolveShotokuPaths();
     const loaded = await readPolicyFile(policy.path);
     if (!loaded.policy) return refuse(loaded.reason ?? "The policy could not be loaded.");
     const agentsFile = agentsPath(home);

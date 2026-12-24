@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -84,10 +84,10 @@ interface Started {
 }
 
 /** Resolves once the server says it is listening, or has exited. */
-async function serve(extra: Record<string, string> = {}): Promise<Started> {
+async function serve(extra: Record<string, string> = {}, cwd = mcpDir): Promise<Started> {
   const port = await freePort();
-  const child = spawn(process.execPath, ["--import", "tsx", entry, "serve"], {
-    cwd: mcpDir,
+  const child = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), entry, "serve"], {
+    cwd,
     env: environment({
       SHOTOKU_HOME: dir,
       SHOTOKU_POLICY: join(dir, "policy.yaml"),
@@ -284,10 +284,26 @@ describe("shotoku-mcp serve", { timeout: 60_000 }, () => {
   });
 });
 
+describe("shotoku-mcp serve started from a folder of the agent's", { timeout: 60_000 }, () => {
+  /** Paths are normally looked up from the current folder first. */
+  it("does not take its policy or ledger from there", async () => {
+    const project = await mkdtemp(join(tmpdir(), "shotoku-agent-project-"));
+    await mkdir(join(project, "data"));
+    await writeFile(join(project, "policy.yaml"), "rules: []\ndefaultVerdict: approved\n");
+    await writeFile(join(project, "shotoku.config.json"), JSON.stringify({ policyPath: "policy.yaml" }));
+    const token = await addAgent(agentsFile, "claude-code");
+
+    const { port } = await serve({ SHOTOKU_POLICY: "", SHOTOKU_LEDGER: "" }, project);
+    expect(said(await pay(await connectAs(token, port), 5000))).toContain("NOT DONE YET");
+    expect(await readDecisions(ledgerPath)).toHaveLength(1);
+  });
+});
+
 describe("shotoku-mcp serve refuses to start", { timeout: 60_000 }, () => {
   it.each([
     ["when agents could approve their own requests", { SHOTOKU_MCP_ALLOW_APPROVALS: "1" }, /approve their own/],
     ["without a policy", { SHOTOKU_POLICY: join(tmpdir(), "no-such-policy.yaml") }, /Policy file not found/],
+    ["without a home", { SHOTOKU_HOME: join(tmpdir(), "no-such-home") }, /home .* cannot be opened/],
     ["on a port that is not one", { SHOTOKU_MCP_PORT: "80a" }, /SHOTOKU_MCP_PORT/],
   ])("%s", async (_name, env, reason) => {
     const { output, exitCode } = await serve(env);

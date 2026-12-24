@@ -7,6 +7,8 @@ import { Command } from "commander";
 import { render } from "ink";
 import { createElement } from "react";
 import {
+  addAgent,
+  agentsPath,
   authorize,
   approve,
   createSignedSnapshot,
@@ -15,7 +17,10 @@ import {
   getDecisionById,
   isAgentAction,
   isAuthorizationStatus,
+  readAgents,
   readApprovals,
+  removeAgent,
+  resolveShotokuPaths,
   getOpenGrants,
   readDecisions,
   parseSignedSnapshot,
@@ -46,6 +51,7 @@ import { DEMO_SCENARIO_NAMES, isDemoScenario, runDemo } from "./demo.js";
 import { explainRuntimePaths, resolveRuntimePaths } from "./config.js";
 import { runDoctor, verdictOf } from "./doctor/check.js";
 import { formatDoctor } from "./doctor/format.js";
+import { formatAgentAdded, formatAgents } from "./agent.js";
 import { createTelegramClient } from "./telegram/api.js";
 import { telegramConfigFromEnv } from "./telegram/config.js";
 import { runTelegram } from "./telegram/run.js";
@@ -228,6 +234,57 @@ program
     console.log(formatDoctor(report));
     // Only a full pass exits 0, so a script cannot mistake "could not tell" for one.
     if (verdictOf(report) !== "out_of_reach") process.exitCode = 1;
+  });
+
+const agent = program
+  .command("agent")
+  .description("Register the agents that may ask a running shotoku-mcp serve");
+
+async function agentsFile(): Promise<string> {
+  return agentsPath((await resolveShotokuPaths()).home);
+}
+
+function exitWithError(error: unknown): never {
+  console.error(formatError(toUserSafeMessage(error)));
+  process.exit(1);
+}
+
+agent
+  .command("add <name>")
+  .description("Issue a token for an agent and print it once")
+  .action(async (name: string) => {
+    try {
+      console.log(formatAgentAdded(name, await addAgent(await agentsFile(), name)));
+    } catch (error) {
+      exitWithError(error);
+    }
+  });
+
+agent
+  .command("list")
+  .description("List registered agents")
+  .action(async () => {
+    try {
+      const path = await agentsFile();
+      console.log(formatAgents(await readAgents(path), path));
+    } catch (error) {
+      exitWithError(error);
+    }
+  });
+
+agent
+  .command("remove <name>")
+  .description("Revoke an agent's token")
+  .action(async (name: string) => {
+    try {
+      if (!(await removeAgent(await agentsFile(), name))) {
+        console.error(formatError(`No agent named "${name}". See: shotoku agent list`));
+        process.exit(1);
+      }
+      console.log(`✓ Agent "${name}" removed. Its token no longer works.`);
+    } catch (error) {
+      exitWithError(error);
+    }
   });
 
 program

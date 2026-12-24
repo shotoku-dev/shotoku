@@ -46,13 +46,17 @@ async function writeClaudeCode(config: unknown): Promise<void> {
   await writeFile(join(home, ".claude.json"), JSON.stringify(config), "utf8");
 }
 
+/** Every folder a test makes lies in one its own user can move. This stands in for one that does not. */
+const NOT_REPLACEABLE = async (): Promise<undefined> => undefined;
+
 const doctor = (
   options: { readonly env?: Record<string, string>; readonly policy?: string; readonly ledger?: string; readonly upstreams?: string } = {},
+  replaceable?: typeof NOT_REPLACEABLE,
 ): Promise<DoctorReport> => {
   const { env = {}, ...flags } = options;
   // SHOTOKU_HOME: without it, a shell that points nowhere falls back to the
   // real ~/.shotoku of whoever runs the tests.
-  return runDoctor({ home, cwd, env: { SHOTOKU_HOME: join(root, "nothing-here"), ...env }, ...flags });
+  return runDoctor({ home, cwd, env: { SHOTOKU_HOME: join(root, "nothing-here"), ...env }, ...flags }, replaceable);
 };
 
 const reach = (report: DoctorReport, subject: Subject): string[] =>
@@ -188,15 +192,19 @@ describe("runDoctor", () => {
 
   it.skipIf(CANNOT_LOCK)("passes when this user cannot open Shotoku's folder", async () => {
     const unlock = await lockFolder(shotokuHome);
+    const files = {
+      policy: join(shotokuHome, "policy.yaml"),
+      ledger: join(shotokuHome, "data", "decisions.jsonl"),
+      upstreams: join(shotokuHome, "upstreams.json"),
+    };
     try {
-      const report = await doctor({
-        policy: join(shotokuHome, "policy.yaml"),
-        ledger: join(shotokuHome, "data", "decisions.jsonl"),
-        upstreams: join(shotokuHome, "upstreams.json"),
-      });
+      const report = await doctor(files, NOT_REPLACEABLE);
 
       expect(report.findings.map((f) => f.reach)).toEqual(Array(4).fill("out_of_reach"));
       expect(verdictOf(report)).toBe("out_of_reach");
+
+      // The same lock in a folder of the agent's is worth nothing.
+      expect(reach(await doctor(files), "Policy")).toEqual(["reachable"]);
     } finally {
       await unlock();
     }

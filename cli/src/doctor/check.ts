@@ -2,8 +2,9 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { resolveShotokuPaths, toUserSafeMessage } from "@shotoku/core";
 import { currentIdentity } from "../via.js";
-import { probeRead, probeWrite, type Access } from "./access.js";
+import { probeRead, probeWrite, replaceableFolder, type Access } from "./access.js";
 import { findShotokuEntries, serversOf, type HostScan, type Machine } from "./hosts.js";
+import { checkServer } from "./server.js";
 
 /**
  * `shotoku doctor`: can whoever runs this get around Shotoku?
@@ -19,7 +20,15 @@ import { findShotokuEntries, serversOf, type HostScan, type Machine } from "./ho
  * read as a pass.
  */
 
-export type Subject = "Upstream keys" | "Policy" | "Ledger" | "Secrets" | "Host config";
+export type Subject =
+  | "Upstream keys"
+  | "Policy"
+  | "Ledger"
+  | "Agent tokens"
+  | "Program"
+  | "Secrets"
+  | "Host config"
+  | "Server";
 export type Reach = "reachable" | "out_of_reach" | "unknown";
 export type Verdict = "not_enforced" | "incomplete" | "out_of_reach";
 
@@ -61,7 +70,11 @@ export function verdictOf(report: DoctorReport): Verdict {
   return reached.has("unknown") ? "incomplete" : "out_of_reach";
 }
 
-export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
+/** `replaceable` is passed in by tests: no folder a test makes is out of its own user's hands. */
+export async function runDoctor(
+  options: DoctorOptions,
+  replaceable: typeof replaceableFolder = replaceableFolder,
+): Promise<DoctorReport> {
   const hosts = await findShotokuEntries(options);
   return {
     user: currentIdentity().username || "unknown",
@@ -72,8 +85,9 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
         path,
         notes: ["Not valid JSON, so a Shotoku server registered in it was not checked."],
       })),
+      ...(await Promise.all(hosts.servers.map((server) => checkServer(server, replaceable)))).flat(),
       ...(await checkUpstreams(options, hosts)),
-      ...(await checkPolicyAndLedger(options, hosts)),
+      ...(await checkPolicyAndLedger(options, hosts, replaceable)),
       ...checkSecrets(options, hosts),
     ],
   };
@@ -91,6 +105,8 @@ async function checkUpstreams(options: DoctorOptions, hosts: HostScan): Promise<
   }
 
   if (files.size === 0) {
+    // A running server answers for its own.
+    if (hosts.servers.length > 0 && hosts.entries.length === 0) return [];
     return [
       {
         subject: "Upstream keys",
@@ -126,7 +142,11 @@ async function upstreamNotes(path: string, access: Access): Promise<string[]> {
   ];
 }
 
-async function checkPolicyAndLedger(options: DoctorOptions, hosts: HostScan): Promise<Finding[]> {
+async function checkPolicyAndLedger(
+  options: DoctorOptions,
+  hosts: HostScan,
+  replaceable: typeof replaceableFolder,
+): Promise<Finding[]> {
   const policies = new Set<string>();
   const ledgers = new Set<string>();
   const problems = new Set<string>();
@@ -152,31 +172,35 @@ async function checkPolicyAndLedger(options: DoctorOptions, hosts: HostScan): Pr
   }
   // This shell too. Once a host config was found, the default home counts for
   // nothing here: only a file something points at does.
-  await add(options.cwd, options.env, hosts.entries.length > 0);
+  await add(options.cwd, options.env, hosts.entries.length + hosts.servers.length > 0);
 
   return [
     ...[...problems].map((note): Finding => ({ subject: "Host config", reach: "unknown", notes: [note] })),
     ...(await Promise.all(
-      [...policies].map((path) => checkWritable("Policy", path, "The agent can change its own limits.")),
+      [...policies].map((path) => checkControl("Policy", path, "The agent can change its own limits.", replaceable)),
     )),
     ...(await Promise.all(
-      [...ledgers].map((path) => checkWritable("Ledger", path, "The agent can approve its own requests.")),
+      [...ledgers].map((path) => checkControl("Ledger", path, "The agent can approve its own requests.", replaceable)),
     )),
   ];
 }
 
-async function checkWritable(
-  subject: "Policy" | "Ledger",
+/** Whether the agent controls what is in a file: by writing it, or by replacing a folder above it. */
+export async function checkControl(
+  subject: Subject,
   path: string,
   consequence: string,
+  replaceable: typeof replaceableFolder,
 ): Promise<Finding> {
   const access = await probeWrite(path);
-  const notes = {
-    granted: ["Writable.", consequence],
-    refused: ["Not writable."],
-    missing: ["Not found."],
-  }[access];
-  return { subject, reach: REACH[access], path, notes };
+  if (access === "granted") return { subject, reach: "reachable", path, notes: ["Writable.", consequence] };
+  if (access === "missing") return { subject, reach: "unknown", path, notes: ["Not found."] };
+
+  const folder = await replaceable(path);
+  if (folder !== undefined) {
+    return { subject, reach: "reachable", path, notes: [`Not writable, but ${folder} can be replaced.`, consequence] };
+  }
+  return { subject, reach: "out_of_reach", path, notes: ["Not writable."] };
 }
 
 function checkSecrets(options: DoctorOptions, hosts: HostScan): Finding[] {
