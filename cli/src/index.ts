@@ -30,7 +30,12 @@ import {
   validStatuses,
   verifyReceipt,
   verifySignedSnapshot,
+  getApprovalRejections,
   getLedgerIntegrity,
+  getPolicyChanges,
+  waitForAnswer,
+  policyWarnings,
+  readPolicyFile,
   formatMoney,
   type AuthorizationStatus,
 } from "@shotoku/core";
@@ -41,6 +46,7 @@ import {
   formatError,
   formatHistoryTable,
   formatAnchorNotice,
+  formatPolicyWarnings,
   formatResponse,
   formatStatus,
   type HistoryOptions,
@@ -55,8 +61,9 @@ import { formatAgentAdded, formatAgents } from "./agent.js";
 import { createTelegramClient } from "./telegram/api.js";
 import { telegramConfigFromEnv } from "./telegram/config.js";
 import { runTelegram } from "./telegram/run.js";
+import { createWebhookNotifier, webhookUrlProblem } from "./notify/webhook.js";
 import { startDashboard } from "./ui/server.js";
-import { localVia } from "./via.js";
+import { dashboardIdentity, localVia } from "./via.js";
 
 const VALID_ACTIONS = validActions();
 const VALID_STATUSES = validStatuses();
@@ -183,9 +190,18 @@ program
     };
     const entries = await readDecisions(ledgerPath, readOpts);
     const approvals = await readApprovals(ledgerPath);
+    // Policy changes are shown only on an unfiltered history: between filtered
+    // rows they would sit next to decisions they did not separate.
+    const unfiltered = Object.keys(readOpts).length === 0;
 
     const historyOpts: HistoryOptions = {
       approvals,
+      ...(unfiltered
+        ? {
+            policyChanges: await getPolicyChanges(ledgerPath),
+            rejections: await getApprovalRejections(ledgerPath),
+          }
+        : {}),
       ...(opts.actor !== undefined && { actor: opts.actor }),
       ...(opts.since !== undefined && { since: opts.since }),
       ...(opts.status !== undefined && { status: opts.status }),
@@ -198,13 +214,17 @@ program
 program
   .command("status")
   .description("Show pending approvals and last decision")
+  .option("--policy <path>", "Path to policy file")
   .option("--ledger <path>", "Path to ledger file")
-  .action(async (opts: { ledger?: string }) => {
-    const { ledgerPath } = await resolveRuntimePaths(opts);
+  .action(async (opts: { policy?: string; ledger?: string }) => {
+    const { ledgerPath, policyPath } = await resolveRuntimePaths(opts);
     const entries = await readDecisions(ledgerPath);
     const approvals = await readApprovals(ledgerPath);
     const openGrants = await getOpenGrants(ledgerPath);
     console.log(formatStatus(entries, approvals, openGrants));
+    const loaded = await readPolicyFile(policyPath);
+    const warnings = formatPolicyWarnings(loaded.policy ? policyWarnings(loaded.policy) : []);
+    if (warnings) console.log(`\n${warnings}`);
   });
 
 program
@@ -305,11 +325,12 @@ program
 program
   .command("approve <id>")
   .description("Approve a pending decision")
+  .option("--policy <path>", "Path to policy file")
   .option("--ledger <path>", "Path to ledger file")
-  .action(async (id: string, opts: { ledger?: string }) => {
+  .action(async (id: string, opts: { policy?: string; ledger?: string }) => {
     try {
-      const { ledgerPath } = await resolveRuntimePaths(opts);
-      const entry = await approve(id, { ledgerPath, via: localVia("cli") });
+      const { ledgerPath, policyPath } = await resolveRuntimePaths(opts);
+      const entry = await approve(id, { ledgerPath, policyPath, via: localVia("cli") });
       console.log(formatApproval(entry));
     } catch (err) {
       console.error(formatError(toUserSafeMessage(err)));
@@ -320,11 +341,12 @@ program
 program
   .command("deny <id>")
   .description("Deny a pending decision")
+  .option("--policy <path>", "Path to policy file")
   .option("--ledger <path>", "Path to ledger file")
-  .action(async (id: string, opts: { ledger?: string }) => {
+  .action(async (id: string, opts: { policy?: string; ledger?: string }) => {
     try {
-      const { ledgerPath } = await resolveRuntimePaths(opts);
-      const entry = await deny(id, { ledgerPath, via: localVia("cli") });
+      const { ledgerPath, policyPath } = await resolveRuntimePaths(opts);
+      const entry = await deny(id, { ledgerPath, policyPath, via: localVia("cli") });
       console.log(formatApproval(entry));
     } catch (err) {
       console.error(formatError(toUserSafeMessage(err)));
@@ -466,11 +488,12 @@ program
 program
   .command("tui")
   .description("Launch the interactive TUI")
+  .option("--policy <path>", "Path to policy file")
   .option("--ledger <path>", "Path to ledger file")
-  .action(async (opts: { ledger?: string }) => {
-    const { ledgerPath } = await resolveRuntimePaths(opts);
+  .action(async (opts: { policy?: string; ledger?: string }) => {
+    const { ledgerPath, policyPath } = await resolveRuntimePaths(opts);
     process.stdout.write('\x1B[?1049h\x1B[H'); // enter alternate screen
-    const { waitUntilExit } = render(createElement(App, { ledgerPath }));
+    const { waitUntilExit } = render(createElement(App, { ledgerPath, policyPath }));
     try {
       await waitUntilExit();
     } finally {
@@ -484,14 +507,19 @@ program
   .option("--port <number>", "Port on 127.0.0.1", "4402")
   .option("--policy <path>", "Path to policy file")
   .option("--ledger <path>", "Path to ledger file")
-  .action(async (opts: { port: string; policy?: string; ledger?: string }) => {
+  .option(
+    "--as <identity>",
+    "Who answers from this dashboard; recorded as dashboard:<identity> and checked against approvers (default: SHOTOKU_UI_IDENTITY, else <user>@<host>)",
+  )
+  .action(async (opts: { port: string; policy?: string; ledger?: string; as?: string }) => {
     const port = Number(opts.port);
     if (!Number.isInteger(port) || port < 0 || port > 65535) {
       throw new Error(`--port must be a port number, not "${opts.port}".`);
     }
     const { policyPath, ledgerPath } = await resolveRuntimePaths(opts);
     const token = randomBytes(32).toString("hex");
-    const dashboard = await startDashboard({ ledgerPath, policyPath, port, token }).catch(
+    const identity = dashboardIdentity(opts.as ?? process.env["SHOTOKU_UI_IDENTITY"]);
+    const dashboard = await startDashboard({ ledgerPath, policyPath, port, token, identity }).catch(
       (error: unknown) => {
         if (errorCode(error) === "EADDRINUSE") {
           throw new Error(`Port ${port} is in use. Pick another with --port, or stop the other shotoku ui.`);
@@ -502,6 +530,10 @@ program
     console.log(`Shotoku dashboard: ${dashboard.url}#token=${token}`);
     console.log(`  Ledger  ${ledgerPath}`);
     console.log(`  Policy  ${policyPath}`);
+    console.log(`  Answers recorded as  ${identity}`);
+    const loaded = await readPolicyFile(policyPath);
+    const warnings = formatPolicyWarnings(loaded.policy ? policyWarnings(loaded.policy) : []);
+    if (warnings) console.log(warnings);
     console.log("Open the link above; the token in it is this session's only key. Ctrl+C to stop.");
     process.on("SIGINT", () => {
       void dashboard.close().then(() => {
@@ -514,10 +546,11 @@ program
 program
   .command("telegram")
   .description("Send pending approvals to your phone; approve or deny with a tap")
+  .option("--policy <path>", "Path to policy file")
   .option("--ledger <path>", "Path to ledger file")
-  .action(async (opts: { ledger?: string }) => {
+  .action(async (opts: { policy?: string; ledger?: string }) => {
     const config = telegramConfigFromEnv(process.env);
-    const { ledgerPath } = await resolveRuntimePaths(opts);
+    const { ledgerPath, policyPath } = await resolveRuntimePaths(opts);
     process.on("SIGINT", () => {
       console.log("\nStopped.");
       process.exit(0);
@@ -526,9 +559,81 @@ program
       config,
       client: createTelegramClient(config.token),
       ledgerPath,
+      policyPath,
       log: (line) => console.log(line),
     });
   });
+
+program
+  .command("notify")
+  .description("Post each new request for a human, and each answer, to a web address")
+  .requiredOption("--webhook <url>", "https:// address to post to (http:// only for localhost)")
+  .option("--policy <path>", "Path to policy file")
+  .option("--ledger <path>", "Path to ledger file")
+  .action(async (opts: { webhook: string; policy?: string; ledger?: string }) => {
+    const problem = webhookUrlProblem(opts.webhook);
+    if (problem) throw new Error(problem);
+    const { ledgerPath, policyPath } = await resolveRuntimePaths(opts);
+    const secret = process.env["SHOTOKU_WEBHOOK_SECRET"];
+    const notifier = createWebhookNotifier({
+      url: opts.webhook,
+      ledgerPath,
+      policyPath,
+      since: new Date(),
+      log: (line) => console.log(line),
+      ...(secret ? { secret } : {}),
+    });
+    process.on("SIGINT", () => {
+      console.log("\nStopped.");
+      process.exit(0);
+    });
+    console.log(`Watching ${ledgerPath}`);
+    console.log(
+      `New requests for a human and their answers are posted to ${opts.webhook}${secret ? ", signed" : ""}. Ctrl+C to stop.`,
+    );
+    for (;;) {
+      await notifier.check().catch((error: unknown) => {
+        console.log(`Could not read the ledger: ${toUserSafeMessage(error)}`);
+      });
+      await new Promise((resolveTick) => setTimeout(resolveTick, 1000));
+    }
+  });
+
+program
+  .command("wait <decisionId>")
+  .description("Wait until a human approves or denies a pending decision")
+  .option("--timeout <minutes>", "How long to wait", "15")
+  .option("--policy <path>", "Path to policy file")
+  .option("--ledger <path>", "Path to ledger file")
+  .action(async (decisionId: string, opts: { timeout: string; policy?: string; ledger?: string }) => {
+    const minutes = Number(opts.timeout);
+    if (!Number.isFinite(minutes) || minutes <= 0) {
+      throw new Error(`Invalid --timeout "${opts.timeout}". Give a number of minutes, e.g. --timeout 5`);
+    }
+    const { ledgerPath, policyPath } = await resolveRuntimePaths(opts);
+    const answer = await waitForAnswer(decisionId, {
+      ledgerPath,
+      policyPath,
+      timeoutMs: minutes * 60_000,
+    });
+    if (answer.status === "approved") {
+      console.log(`✓ Approved as ${answer.approval.approvalId}${answer.approval.via ? ` by ${answer.approval.via}` : ""}.`);
+      console.log(`  → Make the same call again before ${formatClock(answer.retryBy)}; after that it is a new question.`);
+      return;
+    }
+    if (answer.status === "denied") {
+      console.log(`✗ Denied as ${answer.approval.approvalId}${answer.approval.via ? ` by ${answer.approval.via}` : ""}.`);
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`◷ Still pending after ${minutes} min.`);
+    console.log(`  → Run: shotoku wait ${decisionId}`);
+    process.exitCode = 2;
+  });
+
+function formatClock(iso: string): string {
+  return new Date(iso).toLocaleTimeString("en-US", { hour12: false });
+}
 
 program.parseAsync().catch((err: unknown) => {
   const message = toUserSafeMessage(err);

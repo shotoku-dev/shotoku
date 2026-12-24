@@ -112,12 +112,14 @@ interface Entry {
   readonly response: { readonly status: string };
 }
 
+/** The decisions in the ledger, as written. A policy change has its own record, left out here. */
 async function ledger(): Promise<readonly Entry[]> {
   const text = await readFile(config.ledgerPath, "utf8").catch(() => "");
   return text
     .split("\n")
     .filter(Boolean)
-    .map((line) => JSON.parse(line) as Entry);
+    .map((line) => JSON.parse(line) as Entry & { readonly kind?: string })
+    .filter((entry) => entry.kind !== "policy_change");
 }
 
 const LIMITED_REFUNDS = () => `
@@ -602,6 +604,17 @@ describe("a human approval", () => {
     token = await addAgent(join(dir, "agents.json"), "other-agent");
     expect((await ask("/stripe/v1")).status).toBe(403);
     expect(received).toHaveLength(0);
+  });
+
+  it("is needed for a smaller amount too, once a human said no to the same charge", async () => {
+    await policy(LIMITED_REFUNDS().replace("maxAmount: 500", "maxAmount: 500\n    overLimit: pending_approval"));
+    expect((await refund("charge=ch_1&amount=10")).status).toBe(200);
+    const held = JSON.parse((await refund("charge=ch_1&amount=900")).body) as { decisionId: string };
+    await deny(held.decisionId, { ledgerPath: config.ledgerPath });
+
+    expect(JSON.parse((await refund("charge=ch_1&amount=10")).body).status).toBe("pending_approval");
+    expect((await refund("charge=ch_2&amount=10")).status).toBe(200);
+    expect(received).toHaveLength(2);
   });
 
   it("stays refused after a human says no", async () => {

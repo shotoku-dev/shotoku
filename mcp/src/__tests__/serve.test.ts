@@ -10,7 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { addAgent, approve, readDecisions, removeAgent } from "@shotoku/core";
+import { addAgent, approve, deny, readDecisions, removeAgent } from "@shotoku/core";
 
 /**
  * The real `shotoku-mcp serve` process, called the way agents call it, and the
@@ -79,6 +79,8 @@ async function freePort(): Promise<number> {
 interface Started {
   readonly port: number;
   readonly output: string;
+  /** Everything printed so far: stderr may arrive after the line on stdout. */
+  readonly log: () => string;
   readonly exitCode: number | null;
 }
 
@@ -98,14 +100,15 @@ async function serve(extra: Record<string, string> = {}, cwd = mcpDir): Promise<
   });
   server = child;
   let output = "";
+  const log = (): string => output;
   return new Promise((resolve) => {
     const read = (chunk: Buffer): void => {
       output += chunk.toString();
-      if (output.includes("  → ")) resolve({ port, output, exitCode: null });
+      if (output.includes("  → ")) resolve({ port, output, log, exitCode: null });
     };
     child.stdout.on("data", read);
     child.stderr.on("data", read);
-    child.on("close", (exitCode) => resolve({ port, output, exitCode }));
+    child.on("close", (exitCode) => resolve({ port, output, log, exitCode }));
   });
 }
 
@@ -170,6 +173,30 @@ describe("shotoku-mcp serve", { timeout: 60_000 }, () => {
     expect(said(await pay(agent, 5000))).toContain("NOT DONE YET");
   });
 
+  it("takes an answer only from the rule's approvers, and a no covers smaller amounts", async () => {
+    const policyPath = join(dir, "policy.yaml");
+    await writeFile(
+      policyPath,
+      POLICY.replace("overLimit: pending_approval", "overLimit: pending_approval\n    approvers: [cfo]") +
+        "roles:\n  cfo: [telegram:42]\n",
+    );
+    const token = await addAgent(agentsFile, "claude-code");
+    const { port } = await serve();
+    const agent = await connectAs(token, port);
+    const ask = async (amount: number): Promise<string> =>
+      /dec_[0-9a-f]+/.exec(said(await pay(agent, amount)))?.[0] ?? "";
+
+    const first = await ask(5000);
+    await expect(approve(first, { ledgerPath, policyPath, via: "mcp:claude-code" })).rejects.toThrow(/not an approver/);
+    expect(said(await pay(agent, 5000))).toContain("NOT DONE YET");
+    await approve(first, { ledgerPath, policyPath, via: "telegram:42" });
+    expect(said(await pay(agent, 5000))).toContain("upstream ran pay_invoice");
+
+    expect(said(await pay(agent, 10))).toContain("upstream ran pay_invoice");
+    await deny(await ask(3000), { ledgerPath, policyPath, via: "telegram:42" });
+    expect(said(await pay(agent, 10))).toContain("NOT DONE YET");
+  });
+
   it("answers nobody without a valid token, and records nothing", async () => {
     const token = await addAgent(agentsFile, "claude-code");
     const { port } = await serve();
@@ -194,6 +221,11 @@ describe("shotoku-mcp serve", { timeout: 60_000 }, () => {
     // The same request with the token goes through, so the 401s mean something.
     const accepted = await raw(port, { headers: { ...headers, Authorization: `Bearer ${token}` }, body });
     expect(accepted.body).toContain("upstream ran pay_invoice");
+  });
+
+  it("warns at startup about what the policy leaves open, as over stdio", async () => {
+    const { log } = await serve();
+    await expect.poll(log).toContain("shotoku: warning: rules[0] (demo__pay_invoice) approves spending, but no budget");
   });
 
   it("drops an agent as soon as its token is removed, without a restart", async () => {

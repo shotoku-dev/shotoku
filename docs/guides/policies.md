@@ -36,6 +36,7 @@ And a few optional settings:
 - **`tools`** — where to read amount, currency and counterparty in a tool call's arguments. See [Reading amounts from tool arguments](#reading-amounts-from-tool-arguments).
 - **`denialTtlSeconds`** — how long a human "no" stands. Defaults to 86400 (24 h). See [When a human says no](#when-a-human-says-no).
 - **`grantTtlSeconds`** — how long a human "yes" can be redeemed. Defaults to 900 (15 min).
+- **`roles`** — named groups of people who may answer approval requests, used by a rule's `approvers`. See [Who may approve](#who-may-approve).
 
 ---
 
@@ -67,7 +68,9 @@ Because the first match wins, **put your most specific rules first and your catc
   maxAmount: 50             # optional
   maxDailyAmount: 200       # optional
   dailyLimitPer: recipient  # optional — count maxDailyAmount per counterparty
+  scope: shared             # optional — count maxDailyAmount for every agent the rule names
   overLimit: pending_approval # optional
+  approvers: [telegram:111222333] # optional — who may answer what this rule asks
 ```
 
 | Field | Required | What it does |
@@ -81,13 +84,15 @@ Because the first match wins, **put your most specific rules first and your catc
 | `maxAmount` | no | Per-transaction cap. A matching request above this amount is **denied**, even if `verdict` is `approved`. |
 | `maxDailyAmount` | no | Rolling 24-hour spend cap for this resource. If today's approved spend plus this request would exceed it, the request is **denied**. |
 | `overLimit` | no | What a request over `maxAmount` or `maxDailyAmount` gets: `denied` (the default) or `pending_approval`, which asks a human instead. Only on a rule with `verdict: approved` and at least one limit. A string applies to both limits; to set each one, use `overLimit: { maxAmount: pending_approval, maxDailyAmount: denied }`. A limit the object does not name is denied. |
+| `scope` | no | Whose spend `maxDailyAmount` counts. `per_actor` (the default): the requesting agent's alone, so two agents each have the full limit. `shared`: every agent the rule's `actor` matches (all agents, without one) draws on one daily limit, per resource or, with `dailyLimitPer: recipient`, per counterparty. Needs `maxDailyAmount`. |
+| `approvers` | no | Who may approve or deny a request this rule sends to a human: role names from `roles`, or identities as approvals record them (`telegram:<id>`, `cli:<user>@<host>`, `dashboard:<name>`). See [Who may approve](#who-may-approve). |
 | `dailyLimitPer` | no | What `maxDailyAmount` is counted per. `resource` (the default): per actor and resource. `recipient`: per actor, resource **and counterparty**, so each vendor has its own ceiling. A request with no recipient cannot be checked against it and is held for a human. Needs `maxDailyAmount`. |
 
 A few things worth knowing:
 
 - **A request with no `amount` is held for approval when the matched rule has `maxAmount` or `maxDailyAmount`.** A missing amount is not zero: the limit cannot be checked, so a human decides (`Amount unknown; the $100 per-transaction limit cannot be checked`). A wrapped MCP tool carries an amount only when a [`tools`](#reading-amounts-from-tool-arguments) mapping or a pricer gives it one; otherwise a limit on its rule holds every call. Give tools that cost nothing a rule without limits.
 - The daily total is computed from the ledger — only **approved** decisions for the same actor and resource count toward it. Denied and pending requests do not consume budget.
-- `maxDailyAmount` is **per resource** unless `dailyLimitPer: recipient` makes it per counterparty. A `resource: "*"` rule with `maxDailyAmount: 200` allows 200 for each distinct resource, not 200 in total. To cap an agent's total, use [`budgets`](#agent-budgets).
+- `maxDailyAmount` is **per agent** unless `scope: shared` counts it for every agent the rule names, and **per resource** unless `dailyLimitPer: recipient` makes it per counterparty. A `resource: "*"` rule with `maxDailyAmount: 200` allows 200 for each distinct resource, not 200 in total. To cap an agent's total, use [`budgets`](#agent-budgets).
 - The limits act as a safety net on top of an `approved` verdict. A rule can say "approved" and still produce a denial if a cap is exceeded — and the decision will tell the user which cap.
 - **Unknown fields are rejected, not ignored.** A typo like `maxAmonut` makes the whole policy invalid rather than silently dropping the cap. A misspelled limit should fail loudly, not quietly weaken your policy.
 
@@ -174,13 +179,28 @@ How it behaves:
 
 - **It takes precedence over a pricer.** Where a mapping names a field, that field comes from the arguments, even if a pricer also quoted one.
 - **Unreadable means unknown, never zero.** A missing argument, a non-number, a negative number or an exponent like `"1e9"` gives no amount, so a limited rule holds the call. Numbers sent as plain decimal strings (`"1999.90"`) are accepted. If `currencyFrom` cannot be read, the amount is dropped too.
+- **`show` is also for tools without an amount.** For an email tool, `show: [to]` (or `[to, subject]`) records who it went to, so an agent sending data out leaves more than the argument names `to, subject, body` in the ledger:
+
+  ```yaml
+  tools:
+    - resource: mail__send_email
+      show: [to, subject]
+  rules:
+    - resource: mail__send_email
+      verdict: approved
+  ```
+
+  The MCP server warns at startup about a wrapped tool that sends data out and has no `show`. It recognises such tools by name (send, email, post, publish, upload, share, message, webhook, fetch, export…), or by `"outbound"` in the upstreams file: `true` for all of a server's tools, a list of tool names for some, `false` for none.
 - **Values listed in `show` are recorded in the ledger and sent to your phone** if you use [phone approvals](phone-approvals.md). Everything else stays out, as before: only argument names are recorded. Do not `show` an argument that carries a secret. Shown values are cut to 200 characters and flattened to one line.
 
 ---
 
 ## When a human says no
 
-When a human denies a pending request, the **same request** (same agent, tool, amount, counterparty and arguments) is denied outright for `denialTtlSeconds`, 24 hours by default. The agent gets a final denial and no new approval request is created, so a retrying agent cannot ask the same question until someone taps the wrong button.
+When a human denies a pending request, for `denialTtlSeconds` (24 hours by default):
+
+- **The same request** (same agent, tool, amount, counterparty and arguments) is denied outright. The agent gets a final denial and no new approval request is created, so a retrying agent cannot ask the same question until someone taps the wrong button.
+- **Every other request from the same agent, with the same tool, to the same counterparty goes to a human**, whatever its amount, even when the rules would approve it. Without this, an agent told no for a €149 refund could ask €148, then €100 under the limit, and get it with no human. A request with no counterparty is held by agent and tool alone. Approving one of those requests lets that one through, and the hold stays on for the others.
 
 ```yaml
 denialTtlSeconds: 3600   # one hour; 0 turns this off
@@ -189,9 +209,61 @@ rules:
     verdict: pending_approval
 ```
 
-- A request with any different argument is a new question and is asked as usual.
 - The last human answer wins: approving an identical request after denying it lifts the denial, and denying after approving withdraws the approval.
-- It only ever turns "ask a human" into "denied". To allow the request after all, change the policy or wait for the denial to expire.
+- It never turns a denial into a question. Changing the policy to allow the request does not lift the hold: the request goes to a human until the denial expires. Set `denialTtlSeconds: 0` to let a new policy apply at once.
+- The message the agent gets never suggests retrying with less.
+
+---
+
+## Who may approve
+
+By default anyone who can run Shotoku (the terminal, the TUI, the dashboard, the Telegram bot's owner) can answer any request. `approvers` restricts that per rule:
+
+```yaml
+roles:
+  cfo: [telegram:111222333, cli:marie@finance-pc]
+  support-lead: [telegram:444555666]
+rules:
+  - resource: demo-bank__pay_invoice
+    verdict: approved
+    maxAmount: 2000
+    overLimit: pending_approval
+    approvers: [cfo]
+  - resource: shop__refund
+    verdict: pending_approval
+    approvers: [support-lead, cli:ops@desk]
+```
+
+- **An identity is the channel's name for the person answering**, exactly as the ledger records it in `via`: `telegram:<user id>` for a tap on the phone, `cli:<OS user>@<host>` and `tui:…` on the machine, `dashboard:<name>` for `shotoku ui --as <name>` (or `SHOTOKU_UI_IDENTITY`; the OS user otherwise), `mcp:<agent>` for the MCP approval tools. `shotoku decision <id>` shows the approvers a decision needs.
+- **Both approving and denying are checked.** A denial holds later requests for 24 hours, so it is as much a decision as an approval.
+- **The approvers are fixed when the question is asked** and recorded on the pending decision. Roles are resolved when the answer comes, with the policy as it is then: removing someone from a role takes effect at once. A role the policy no longer defines, or a policy that cannot be read, refuses every answer.
+- **A refused answer is recorded.** The ledger gets an `approval_rejected` record (who tried, approve or deny, why), `shotoku history` shows it, and the request stays pending for someone who may answer it.
+- A role name cannot contain `:`; an entry with `:` is an identity. A role the policy does not define is an error, not an empty list.
+- A rule that can ask a human and has no `approvers` keeps the old behaviour, and the policy warnings name it.
+
+**What this does not protect against.** An identity is what the channel says: `cli:marie@finance-pc` is whoever runs as that OS user on that machine, and `dashboard:<name>` is what `--as` was given. And a program that can write the ledger file can append any approval it likes. Approver roles stop the wrong person answering through Shotoku; they are not authentication. To keep an agent's terminal away from the ledger and the policy, [run Shotoku as its own user](serve.md). Signed approvals and single sign-on are not part of Shotoku today.
+
+---
+
+## The policy is on the record
+
+Every decision records `policyHash`, the fingerprint of the policy that gave it: `sha256` of the validated policy as canonical JSON, so comments and layout do not change it. When the fingerprint differs from the last one the ledger saw, a `policy_change` record is written just before the decision. `shotoku history` shows it between the decisions it separates:
+
+```
+✗  dec_8746ab35d22c  ap-agent  purchase  bank__pay €9000  12m ago
+⟳  POLICY CHANGED  sha256:3f9a1c0be2d4 → sha256:a71e09c4d5f2  2m ago
+✓  dec_d3f692d57bb3  ap-agent  purchase  bank__pay €9000  2m ago
+```
+
+Its time is when Shotoku first used the new policy, not when the file was edited; the record also carries the file's own modification date, which anyone can set. Who edited the file is not known to Shotoku.
+
+## Policy warnings
+
+Some policies are valid and still leave a door open. The MCP server prints these warnings on stderr when it starts, and `shotoku status` and `shotoku ui` print them too. They never change a verdict.
+
+- **A spending rule with no total budget.** A rule that approves amounts under a limit, with no [budget](#agent-budgets) covering its agents, lets many payments under the limit all pass: 20 payments of €2,000 to 10 suppliers in a minute. A budget for `*`, or one matching the rule's `actor`, covers it.
+- **A rule that can ask a human but has no `approvers`.**
+- **A tool that sends data out and records none of its arguments** (see `show` above).
 
 ---
 
@@ -282,6 +354,19 @@ defaultVerdict: denied
 ```
 
 `overLimit: pending_approval` instead would send the daily cap to a human too.
+
+With more than one paying agent, add `scope: shared` to the rule: otherwise each agent has its own €5000 per vendor, and two of them can pay one vendor €7600 in a day. With it, the €5000 holds for the vendor whichever agent pays, even when two agents in two processes pay at the same moment: `authorize()` holds the ledger lock from reading the totals to recording the decision.
+
+```yaml
+rules:
+  - resource: demo-bank__pay_invoice
+    actor: "ap-*"
+    verdict: approved
+    maxAmount: 2000
+    maxDailyAmount: 5000
+    dailyLimitPer: recipient
+    scope: shared          # one €5000 per vendor for every ap-* agent together
+```
 
 Every limit is checked before the verdict, and a limit that denies wins over one that asks: a €4200 invoice to a vendor already paid €4200 today is refused outright, not sent for approval. A human approval lifts only the limits it was asked about. If the daily cap is reached between the approval and the agent's retry (a €1900 invoice paid meanwhile), the retry is checked again: refused with `maxDailyAmount: denied`, or a new question naming both limits with `pending_approval`. A different ceiling for one vendor is a rule with `recipients: [V-042]` placed above the general one.
 

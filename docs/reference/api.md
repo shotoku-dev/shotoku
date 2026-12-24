@@ -62,13 +62,43 @@ const result = await approve("dec_abc123", { ledgerPath: "data/decisions.jsonl" 
 // result.verdict    -> "approved"
 ```
 
-They throw if the decision does not exist, is not pending, or has already been resolved. The CLI turns these into readable errors rather than stack traces.
+They throw if the decision does not exist, is not pending, or has already been resolved, and with code `approval_forbidden` when the decision names [approvers](../guides/policies.md#who-may-approve) and `via` is not one of them (the attempt is then recorded as an `approval_rejected` entry). The CLI turns these into readable errors rather than stack traces.
 
 | Field | Required | What it does |
 |---|---|---|
 | `ledgerPath` | yes | Path to the local ledger file |
+| `via` | no | Who is answering, as the channel names them (`telegram:<id>`, `cli:<user>@<host>`, `dashboard:<name>`). Recorded on the approval and checked against the decision's approvers |
+| `policyPath` | no | Resolves the roles a decision's approvers name. A decision that names a role cannot be answered without it |
 
 Each returns an [`ApprovalEntry`](#approvalentry).
+
+---
+
+## `waitForAnswer(decisionId, options)`
+
+Waits until a human approves or denies a pending decision, from any process.
+
+```ts
+import { authorize, waitForAnswer } from "@shotoku/core";
+
+const first = await authorize(request, options);
+if (first.status === "pending_approval") {
+  const answer = await waitForAnswer(first.decisionId, { ledgerPath, policyPath });
+  if (answer.status === "approved") {
+    const retry = await authorize(request, options); // before answer.retryBy
+  }
+}
+```
+
+| Field | Default | What it does |
+|---|---|---|
+| `ledgerPath` | required | Path to the local ledger file |
+| `policyPath` | — | Reads `grantTtlSeconds` for `retryBy`; 15 minutes without it |
+| `timeoutMs` | 15 minutes | How long to wait |
+| `pollMs` | 500 | How often to look at the ledger |
+| `signal` | — | An `AbortSignal` that stops the wait |
+
+Returns `{ status: "approved", approval, retryBy }`, `{ status: "denied", approval }`, or `{ status: "pending_approval" }` when the time runs out or the signal aborts. It throws if the decision does not exist or is not pending. It only reports the answer: the approved action still has to be called again, identically, before `retryBy`.
 
 ---
 
@@ -296,6 +326,8 @@ interface PolicyRule {
     | "pending_approval"
     | { readonly maxAmount?: "denied" | "pending_approval"; readonly maxDailyAmount?: "denied" | "pending_approval" };
   readonly dailyLimitPer?: "resource" | "recipient";
+  readonly scope?: "per_actor" | "shared"; // whose spend maxDailyAmount counts
+  readonly approvers?: readonly string[]; // role names or identities
 }
 ```
 
@@ -376,6 +408,18 @@ interface LedgerSnapshot {
 ```
 
 `dailyTotals` is keyed as `"actor|resource"`; `actorTotals` is keyed by actor alone and feeds `budgets`. Both are in integer micro-units. A hand-built snapshot without `actorTotals` makes any request a budget applies to come back denied — Shotoku does not check a budget against nothing. `windowStart` records the start of the rolling 24-hour window used to calculate those totals.
+
+---
+
+## Policy helpers
+
+| Function | What it does |
+|---|---|
+| `readPolicyFile(path)` | Reads and validates a policy without throwing: `{ policy }` or `{ reason }` |
+| `policyFingerprint(policy)` | `sha256:` of the validated policy's canonical JSON, as recorded in `policyHash` |
+| `policyWarnings(policy, { upstreamTools? })` | Spending rules without a total budget, rules that can ask a human without approvers, outbound tools with no `show` |
+| `getPolicyChanges(ledgerPath)` | The ledger's `policy_change` records, oldest first |
+| `getApprovalRejections(ledgerPath)` | Answers refused because their identity was not an approver |
 
 ---
 

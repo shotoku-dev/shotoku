@@ -17,3 +17,8 @@ export function normalizeRecipient(recipient: string): string {
 export function recipientTotalKey(actor: string, resource: string, recipient: string): string {
   return JSON.stringify([actor, resource, normalizeRecipient(recipient)]);
 }
+
+/** Key of a spend total in `LedgerSnapshot.actorResourceTotals`. */
+export function actorResourceKey(actor: string, resource: string): string {
+  return JSON.stringify([actor, resource]);
+}

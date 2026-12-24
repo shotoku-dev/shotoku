@@ -161,6 +161,13 @@ describe("runDoctor", () => {
     expect(reach(report, "Secrets")).toEqual(["reachable", "reachable"]);
   });
 
+  it("names the secret that signs webhook posts", async () => {
+    const report = await doctor({ env: { SHOTOKU_WEBHOOK_SECRET: KEY } });
+    const text = JSON.stringify(report);
+    expect(text).toContain("SHOTOKU_WEBHOOK_SECRET: the agent can forge the answers posted to your application.");
+    expect(text).not.toContain(KEY);
+  });
+
   it("does not report an empty secret", async () => {
     await writeClaudeCode({ mcpServers: { shotoku: shotokuServer() } });
     const report = await doctor({ env: { SHOTOKU_RECEIPT_SECRET: " " } });

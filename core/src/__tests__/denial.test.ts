@@ -82,13 +82,21 @@ describe("a human denial", () => {
     expect((await run(call("FR76-ATTACKER"))).status).toBe("pending_approval");
   });
 
-  it("never turns an approved verdict into a denial", async () => {
+  it("never turns an approved verdict into a denial, but asks a human while it lasts", async () => {
     await writeFile(policyPath, PENDING);
     const first = await run(call("FR76-ATTACKER"));
     await deny(first.decisionId, { ledgerPath });
 
     await writeFile(policyPath, "rules:\n  - resource: bank__update_iban\n    verdict: approved\n");
-    // A human changing the policy is the way to allow it after all.
+    // Within the denial, the same agent, tool and recipient goes to a human
+    // even when the rules now approve it (finding 1). Never refused outright.
+    expect((await run(call("FR76-ATTACKER"))).status).toBe("pending_approval");
+
+    // denialTtlSeconds: 0 is the way to let the new policy apply at once.
+    await writeFile(
+      policyPath,
+      "denialTtlSeconds: 0\nrules:\n  - resource: bank__update_iban\n    verdict: approved\n",
+    );
     expect((await run(call("FR76-ATTACKER"))).status).toBe("approved");
   });
 

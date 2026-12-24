@@ -55,7 +55,8 @@ describe("ledger anchor", () => {
     const anchor = JSON.parse(await readFile(anchorPathFor(ledgerPath), "utf8")) as Record<string, unknown>;
     const report = await getLedgerIntegrity(ledgerPath);
 
-    expect(anchor).toMatchObject({ version: 1, sequence: 3, hash: report.headHash });
+    // 3 decisions and the policy_change written before the first (finding 6).
+    expect(anchor).toMatchObject({ version: 1, sequence: 4, hash: report.headHash });
     expect(report.anchor).toBe("unsigned");
   });
 
@@ -64,7 +65,7 @@ describe("ledger anchor", () => {
     await writeLines((await lines()).slice(0, 2));
 
     await expect(readDecisions(ledgerPath)).rejects.toThrow(
-      /Ledger is truncated: the anchor records 3 records, the file has 2/,
+      /Ledger is truncated: the anchor records 4 records, the file has 2/,
     );
   });
 
@@ -126,14 +127,15 @@ describe("stripped integrity fields", () => {
     await decide(2);
     await writeLines((await lines()).map(stripIntegrity));
 
-    await expect(readDecisions(ledgerPath)).rejects.toThrow(/record 2 has no integrity data/);
+    // 2 decisions after a policy_change: the anchor names record 3.
+    await expect(readDecisions(ledgerPath)).rejects.toThrow(/record 3 has no integrity data/);
   });
 
   it("are still fine on legacy records before the chain starts", async () => {
     await decide(2);
     await rm(anchorPathFor(ledgerPath));
     const all = await lines();
-    await writeLines([stripIntegrity(all[0] ?? ""), all[1] ?? ""]);
+    await writeLines([stripIntegrity(all[0] ?? ""), all[1] ?? "", all[2] ?? ""]);
     // Re-chaining is not needed here: a legacy prefix is how old ledgers look,
     // but this second record's chain now starts from a legacy hash, which the
     // existing verifier recomputes identically.

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseUpstreamConfigs } from "../upstream.js";
+import { outboundMarker, parseUpstreamConfigs } from "../upstream.js";
 
 /**
  * The upstreams file is the one thing a new user writes by hand, so it is the
@@ -90,3 +90,39 @@ describe("parseUpstreamConfigs", () => {
     }
   });
 });
+
+describe("outbound markers", () => {
+  it("reads outbound as true, false or a list of tools", () => {
+    const result = parseUpstreamConfigs(
+      JSON.stringify({
+        mcpServers: {
+          crm: { command: "x", outbound: true },
+          chat: { command: "y", outbound: ["post_message"] },
+          notes: { command: "z", outbound: false },
+        },
+      }),
+    );
+    expect(result.problems).toEqual([]);
+    expect(result.configs.map((c) => c.outbound)).toEqual([true, ["post_message"], false]);
+  });
+
+  it("names an outbound value it cannot read", () => {
+    const result = parseUpstreamConfigs(
+      JSON.stringify({ mcpServers: { crm: { command: "x", outbound: "yes" } } }),
+    );
+    expect(result.problems).toEqual([
+      'server "crm": outbound must be true, false or a list of tool names; ignored',
+    ]);
+  });
+});
+
+describe("outboundMarker", () => {
+  it("says what the config says about one tool", () => {
+    expect(outboundMarker({ name: "crm", command: "x", outbound: true }, "export")).toBe(true);
+    expect(outboundMarker({ name: "c", command: "x", outbound: ["post"] }, "post")).toBe(true);
+    expect(outboundMarker({ name: "c", command: "x", outbound: ["post"] }, "read")).toBeUndefined();
+    expect(outboundMarker({ name: "n", command: "x", outbound: false }, "post")).toBe(false);
+    expect(outboundMarker({ name: "n", command: "x" }, "post")).toBeUndefined();
+  });
+});
+

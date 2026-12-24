@@ -53,12 +53,20 @@ Your phone gets "Shotoku is watching." Leave it running while your agent works. 
 ## What it does
 
 - **What you are approving.** Each request shows the tool, the amount in its currency, the counterparty, and the arguments your policy lists under [`show`](policies.md#reading-amounts-from-tool-arguments), for example the new IBAN in a bank-details change.
-- **A no stays a no.** Deny a request and the agent's identical retry is denied for 24 hours without a new message ([`denialTtlSeconds`](policies.md#when-a-human-says-no)).
+- **A no stays a no.** Deny a request and the agent's identical retry is denied for 24 hours without a new message, and any other request from that agent to the same counterparty with that tool comes back to you instead of going through ([`denialTtlSeconds`](policies.md#when-a-human-says-no)).
+- **Only the right person.** If the rule names [`approvers`](policies.md#who-may-approve), your tap counts only when `telegram:<your user ID>` is one of them; otherwise the bot says so and the attempt is recorded.
 - **Only new decisions.** Decisions already pending when it starts are not sent; `shotoku status` lists them.
 - **Only your taps count.** Telegram says who pressed a button, and a bot cannot fake a press from someone else's account. Presses from anyone but `SHOTOKU_TELEGRAM_CHAT_ID` are refused and logged; messages from strangers get no reply.
 - **The channel is recorded.** The approval in the ledger carries `"via": "telegram:<your user ID>"`, so the audit trail shows the answer came from your phone. Answers typed on the machine are recorded as `cli:<OS user>@<host>` or `tui:<OS user>@<host>`. A channel is not a person: anything running as your OS user gets the same `cli:` value.
 - **Answered elsewhere.** If you approve in the terminal or the TUI instead, the Telegram message updates and loses its buttons. A tap on a decision that was already answered changes nothing and tells you so.
 - **One per bot.** Telegram delivers a bot's updates to a single reader. A second `shotoku telegram` on the same bot stops with an explanation.
+
+## Without a phone: wait, or a web address
+
+An application that asked can learn the answer without rereading the ledger:
+
+- **`waitForAnswer(decisionId, { ledgerPath })`** in code, or **`shotoku wait <decisionId>`** in a script, returns as soon as a human approves or denies, from any channel. It gives `retryBy`, when the approval expires (`grantTtlSeconds`, 15 minutes by default): make the same call again before then. Out of time, it says the request is still pending; it never says approved without an approval in the ledger. `shotoku wait` exits 0 approved, 1 denied, 2 still pending.
+- **`shotoku notify --webhook https://…`** posts a JSON body for each new request that needs a human (`"event": "pending"`) and each answer (`"event": "answered"`, with `verdict`, `via` and `retryBy`). It carries what the Telegram message shows and nothing else of the request. With `SHOTOKU_WEBHOOK_SECRET` set, each body is signed: `X-Shotoku-Signature: sha256=<HMAC-SHA256 of the body>`. Only `https://` addresses, or `http://` to this machine. A failing address is tried three times and the failure printed; it never delays or changes a decision.
 
 ## What it does not do
 

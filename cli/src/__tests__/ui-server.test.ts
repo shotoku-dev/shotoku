@@ -70,7 +70,14 @@ beforeEach(async () => {
   const policyPath = join(dir, "policy.yaml");
   await writeFile(policyPath, "rules:\n  - resource: paypal__create_refund\n    verdict: approved\n    maxAmount: 100\n");
   await appendDecision(pending("dec_held"), ledgerPath);
-  dashboard = await startDashboard({ ledgerPath, policyPath, port: 0, token: TOKEN });
+  await appendDecision({ ...pending("dec_cfo"), approvers: ["dashboard:cfo"] }, ledgerPath);
+  dashboard = await startDashboard({
+    ledgerPath,
+    policyPath,
+    port: 0,
+    token: TOKEN,
+    identity: "dashboard:marie",
+  });
 });
 
 afterEach(async () => {
@@ -138,10 +145,10 @@ describe("dashboard server — the API", () => {
     expect(reply.status).toBe(200);
     expect(reply.headers["cache-control"]).toBe("no-store");
     const state = JSON.parse(reply.body) as { pending: { decisionId: string }[] };
-    expect(state.pending.map((p) => p.decisionId)).toEqual(["dec_held"]);
+    expect(state.pending.map((p) => p.decisionId)).toEqual(["dec_held", "dec_cfo"]);
   });
 
-  it("approves with the token from the page's own origin, recorded as the dashboard", async () => {
+  it("approves with the token from the page's own origin, recorded under its identity", async () => {
     const reply = await request(dashboard, "/api/decisions/dec_held/approve", {
       method: "POST",
       headers: { ...auth, ...origin(dashboard) },
@@ -150,7 +157,20 @@ describe("dashboard server — the API", () => {
     expect(reply.status).toBe(200);
     const approvals = await readApprovals(ledgerPath);
     expect(approvals[0]?.verdict).toBe("approved");
-    expect(approvals[0]?.via).toBe("dashboard");
+    expect(approvals[0]?.via).toBe("dashboard:marie");
+  });
+
+  it("refuses an answer from an identity that is not an approver", async () => {
+    const reply = await request(dashboard, "/api/decisions/dec_cfo/approve", {
+      method: "POST",
+      headers: { ...auth, ...origin(dashboard) },
+    });
+
+    expect(reply.status).toBe(409);
+    expect(JSON.parse(reply.body)).toEqual({
+      error: "dashboard:marie is not an approver for this decision (needs: dashboard:cfo)",
+    });
+    expect(await readApprovals(ledgerPath)).toEqual([]);
   });
 
   it("denies the same way", async () => {

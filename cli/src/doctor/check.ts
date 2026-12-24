@@ -56,6 +56,7 @@ const SECRETS: readonly (readonly [name: string, consequence: string])[] = [
   ["SHOTOKU_TELEGRAM_BOT_TOKEN", "the agent can rewrite the approval messages you see on your phone"],
   ["SHOTOKU_RECEIPT_SECRET", "the agent can sign its own receipts"],
   ["SHOTOKU_SNAPSHOT_SECRET", "the agent can re-sign a ledger it rewrote"],
+  ["SHOTOKU_WEBHOOK_SECRET", "the agent can forge the answers posted to your application"],
 ];
 
 const REACH: Readonly<Record<Access, Reach>> = {

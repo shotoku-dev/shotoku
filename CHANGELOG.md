@@ -5,7 +5,9 @@ All notable changes to the published packages. Versions are per package:
 
 ## Unreleased
 
-Proposed: `shotoku-mcp` 0.4.0, `@shotoku/core` 0.5.0, `shotoku-cli` 0.4.0.
+Proposed: `@shotoku/core` 0.5.0, `shotoku-cli` 0.4.0, `shotoku-mcp` 0.4.0.
+The ledger format gains record kinds (see Compatibility), and the MCP server
+changes what agents see.
 
 Fixes from a simulated accounts-payable company run against Shotoku with real
 AI agents (finding numbers are the simulation's).
@@ -29,9 +31,57 @@ AI agents (finding numbers are the simulation's).
   described as `[via <server>, checked by Shotoku: call directly]`, and
   `authorize_action` says gated tools are not to be checked first. (mcp)
 
+- **A human denial covers the agent, the tool and the recipient** (#1).
+  Besides refusing the identical request, any other request from the same
+  agent to the same recipient with the same tool now goes to a human for
+  `denialTtlSeconds`, whatever its amount and even when the rules would
+  approve it. A €149 refund denied, then €100 under the limit was approved
+  with no human. A request with no recipient is held by agent and tool.
+  Approving one held request lets that one through. A policy changed to
+  allow the request no longer lifts the hold; `denialTtlSeconds: 0` does.
+  (core)
+- **The dashboard records `dashboard:<identity>`** instead of `dashboard`
+  (#2): `shotoku ui --as <name>`, `SHOTOKU_UI_IDENTITY`, else the OS user.
+  (cli)
+- **Every ledger starts its next write with a `policy_change` record** (#6),
+  and decisions carry `policyHash`. Tools that count ledger lines see one
+  more. (core)
+
 ### Added
 
+- **`approvers` on rules, and `roles`** (#2). `approve()` and `deny()`
+  check the answering identity (`via`) against the approvers recorded on the
+  pending decision, resolve roles with the current policy, and fail closed
+  (unknown role, unreadable policy, no identity). A refused answer throws
+  `approval_forbidden`, is recorded as an `approval_rejected` entry, and
+  leaves the decision pending. `approve`, `deny`, `tui`, `telegram` and
+  `status` take `--policy`. Without `approvers`, anyone can answer, as
+  before, and a warning says so. Not authentication: it does not stop a
+  program that writes the ledger directly. (core, cli, mcp)
+- **Policy fingerprints and changes** (#6): `policyFingerprint()`, the
+  sha256 of the validated policy's canonical JSON; `policyHash` on every
+  decision; a `policy_change` record (previous and new fingerprint, when
+  Shotoku first saw it, the file's modification date) before the first
+  decision under a new policy. `shotoku history` shows policy changes and
+  refused answers; `shotoku decision` shows the fingerprint and approvers.
+  `getPolicyChanges()`, `getApprovalRejections()`. (core, cli)
+- **Policy warnings** (#3, #7): `policyWarnings()` reports spending rules
+  that no total budget covers, rules that can ask a human without
+  approvers, and wrapped tools that send data out with no `show`. Outbound
+  tools are recognised by name or by `outbound` in the upstreams file. The
+  MCP server prints them at startup; `shotoku status` and `shotoku ui` too.
+  (core, cli, mcp)
 - `readPolicyFile()`: reads and validates a policy without throwing. (core)
+- **A daily limit shared by agents** (#5): `scope: shared` on a rule
+  counts its `maxDailyAmount` for every agent its `actor` matches, per
+  resource or, with `dailyLimitPer: recipient`, per counterparty. Two agents
+  paying one supplier at once, from two processes, stay under the limit.
+  (core)
+- **Knowing when a human answered** (#8): `waitForAnswer()` returns as soon
+  as an answer is in the ledger, with `retryBy`; `shotoku wait <id>` does
+  the same in scripts; `shotoku notify --webhook <url>` posts each new
+  request for a human and each answer, signed with `SHOTOKU_WEBHOOK_SECRET`.
+  The 15-minute approval lifetime is unchanged. (core, cli)
 - **`shotoku-mcp serve`** runs Shotoku on its own, as another user of the
   machine, so an agent with a terminal cannot open the upstream keys, the
   policy or the ledger. Agents reach it on `127.0.0.1` with a token that names
@@ -70,6 +120,28 @@ AI agents (finding numbers are the simulation's).
   as out of its reach. Both hold over MCP only: an agent that can run commands
   as your OS user can read the upstream keys, edit the policy and approve its
   own requests. The docs and the site now say so, and what helps.
+
+### Performance
+
+- **A decision no longer depends on the ledger's size** (#9). A process
+  verifies only what was appended since its last read, reads in full when
+  the file changed any other way and every five minutes, and fails closed on
+  corruption as before. Callers in one process queue for the lock instead of
+  polling it. Through the real `shotoku-mcp` (`mcp/bench/latency.ts`), one
+  call at a time: 18 ms empty, 72 ms at 1,500 records before; 16 ms and
+  15 ms after. Six at once at 1,500 records: 337 ms before, 46 ms after.
+  (core)
+
+### Compatibility
+
+- Policies without `roles`, `approvers` or the new settings decide as
+  before, except the denial hold above.
+- Old ledgers read and verify as before. New records (`approval_rejected`,
+  `policy_change`) and fields (`policyHash`, `approvers`, `held`) are part
+  of the hash chain and the anchor. **A ledger written by this version
+  cannot be read by Shotoku 0.4.1 or earlier**, which reports the new
+  records as corruption: update the CLI, the MCP server, the dashboard and the
+  gateway together.
 
 ## v0.4.1 — 2026-12-23
 

@@ -111,6 +111,44 @@ export function denialTtlSeconds(policy: Policy): number {
     : DEFAULT_DENIAL_TTL_SECONDS;
 }
 
+/**
+ * What a human denial covers beyond the identical request: the same agent,
+ * the same tool (action, rail, resource) and the same recipient, whatever the
+ * amount or the other arguments. Without it, an agent told no at €149 could
+ * ask €148, then €100 under the limit, and be approved with no human.
+ *
+ * A request without a recipient is scoped to the agent and tool alone.
+ */
+export function denialScope(request: AuthorizeRequest): string {
+  const parts = {
+    actor: request.actor,
+    action: request.action,
+    rail: request.rail ?? null,
+    resource: request.resource,
+    recipient: request.recipient !== undefined ? normalizeRecipient(request.recipient) : null,
+  };
+  return createHash("sha256").update(canonicalJson(parts)).digest("hex");
+}
+
+function isDenialActive(denial: OpenDenial, ttlSeconds: number, now: Date): boolean {
+  const deniedAt = new Date(denial.deniedAt).getTime();
+  return !Number.isNaN(deniedAt) && now.getTime() - deniedAt <= ttlSeconds * 1_000;
+}
+
+/** The most recent unexpired denial in this request's scope, if any. */
+export function findScopedDenial(
+  request: AuthorizeRequest,
+  denials: readonly OpenDenial[],
+  ttlSeconds: number,
+  now: Date,
+): OpenDenial | undefined {
+  if (ttlSeconds === 0) return undefined;
+  const scope = denialScope(request);
+  return denials
+    .filter((denial) => denial.scope === scope && isDenialActive(denial, ttlSeconds, now))
+    .sort((a, b) => b.deniedAt.localeCompare(a.deniedAt))[0];
+}
+
 /** The most recent unexpired denial of exactly this request, if any. */
 export function findActiveDenial(
   request: AuthorizeRequest,
@@ -122,10 +160,6 @@ export function findActiveDenial(
   const signature = grantSignature(request);
 
   return denials
-    .filter((denial) => {
-      if (denial.signature !== signature) return false;
-      const deniedAt = new Date(denial.deniedAt).getTime();
-      return !Number.isNaN(deniedAt) && now.getTime() - deniedAt <= ttlSeconds * 1_000;
-    })
+    .filter((denial) => denial.signature === signature && isDenialActive(denial, ttlSeconds, now))
     .sort((a, b) => b.deniedAt.localeCompare(a.deniedAt))[0];
 }

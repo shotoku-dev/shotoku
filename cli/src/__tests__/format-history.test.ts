@@ -1,6 +1,16 @@
 import { describe, it, expect } from "vitest";
-import { formatHistoryTable, formatStatus, formatDecision } from "../format.js";
-import type { ApprovalEntry, LedgerEntry } from "@shotoku/core";
+import {
+  formatDecision,
+  formatHistoryTable,
+  formatPolicyWarnings,
+  formatStatus,
+} from "../format.js";
+import type {
+  ApprovalEntry,
+  ApprovalRejectedEntry,
+  LedgerEntry,
+  PolicyChangeEntry,
+} from "@shotoku/core";
 
 function makeEntry(overrides: Partial<LedgerEntry> = {}): LedgerEntry {
   return {
@@ -221,5 +231,72 @@ describe("formatAnchorNotice", () => {
     expect(formatAnchorNotice({ recordCount: 5, legacyRecordCount: 0, headHash: "h", anchor: "signed" })).toBeUndefined();
     expect(formatAnchorNotice({ recordCount: 0, legacyRecordCount: 0, headHash: "h", anchor: "missing" })).toBeUndefined();
     expect(formatAnchorNotice({ recordCount: 3, legacyRecordCount: 3, headHash: "h", anchor: "missing" })).toBeUndefined();
+  });
+});
+
+describe("policy changes and refused answers in history", () => {
+  const change = (previousHash: string | null, at: string): PolicyChangeEntry => ({
+    kind: "policy_change",
+    changeId: "pol_1",
+    timestamp: at,
+    previousHash,
+    policyHash: "sha256:cd34cd34cd34cd34cd34",
+  });
+
+  it("puts a policy change between the decisions it separates", () => {
+    const refused = makeEntry({ decisionId: "dec_a", timestamp: "2026-06-18T10:00:00.000Z" });
+    const approved = makeEntry({ decisionId: "dec_b", timestamp: "2026-06-18T11:00:00.000Z" });
+    const lines = formatHistoryTable([refused, approved], {
+      policyChanges: [change("sha256:ab12ab12ab12ab12ab12", "2026-06-18T11:00:00.000Z")],
+    }).split("\n");
+
+    expect(lines[0]).toContain("dec_a");
+    expect(lines[1]).toMatch(/^⟳ {2}POLICY CHANGED {2}sha256:ab12ab12ab12 → sha256:cd34cd34cd34 {2}.* ago$/);
+    expect(lines[2]).toContain("dec_b");
+  });
+
+  it("names the first fingerprint a ledger records", () => {
+    const out = formatHistoryTable([makeEntry()], {
+      policyChanges: [change(null, "2026-06-18T10:00:00.000Z")],
+    });
+    expect(out.split("\n")[0]).toMatch(/^⟳ {2}POLICY RECORDED {2}sha256:cd34cd34cd34 {2}/);
+  });
+
+  it("shows an answer refused for its identity", () => {
+    const rejection: ApprovalRejectedEntry = {
+      kind: "approval_rejected",
+      attemptId: "atr_1",
+      decisionId: "dec_001",
+      verdict: "approved",
+      via: "telegram:444",
+      reason: "telegram:444 is not an approver for this decision (needs: cfo)",
+      timestamp: "2026-06-18T10:05:00.000Z",
+    };
+    const out = formatHistoryTable([makeEntry()], { rejections: [rejection] });
+    expect(out).toContain(
+      "⊘  REFUSED ANSWER  dec_001  telegram:444 tried to approve: not an approver (needs: cfo)",
+    );
+  });
+
+  it("shows the policy fingerprint and approvers of a decision", () => {
+    const out = formatDecision(
+      makeEntry({ policyHash: "sha256:cd34cd34cd34cd34", approvers: ["cfo", "cli:ops@desk"] }),
+    );
+    expect(out).toContain("  Policy:   sha256:cd34cd34cd34");
+    expect(out).toContain("  Approvers: cfo, cli:ops@desk");
+  });
+});
+
+describe("formatPolicyWarnings", () => {
+  it("prints nothing without warnings", () => {
+    expect(formatPolicyWarnings([])).toBe("");
+  });
+
+  it("lists each warning under one heading", () => {
+    expect(
+      formatPolicyWarnings([
+        { code: "no_approvers", text: "rules[2] (notes__delete) can ask a human but has no approvers" },
+      ]),
+    ).toBe("⚠ Policy warnings:\n  • rules[2] (notes__delete) can ask a human but has no approvers");
   });
 });

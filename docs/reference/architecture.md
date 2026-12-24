@@ -145,6 +145,10 @@ The lock is re-entrant within an async call chain (`AsyncLocalStorage`), so `aut
 
 On Windows, creating the `.lock` file can fail with `EPERM` or `EACCES` while the previous holder's deletion is pending; `isLockContention()` treats those as contention and retries, like `EEXIST`.
 
+**Reading without rereading.** A process keeps the records it has verified for each ledger, with the file's size, modification and change times and identity (device and inode). The next read verifies only the bytes appended since, by any process, starting on the newline that ended the last verified record. Anything else (a file that shrank, was replaced, changed without growing, or whose new bytes do not continue the chain) is read and verified in full, and so is the whole file every five minutes; corruption found there throws, and `authorize()` fails closed. Appends made by the process under the lock update this state at once, so an edit made after them is never mistaken for growth. The trust it places in growth is the one limit: a same-length edit followed by another process's append is caught by the five-minute pass, by the next process to start, or by `getLedgerIntegrity`, which always reads in full. Nothing is stored outside the ledger: totals are computed from the records each time, and a new process rebuilds the same state from the file alone. Measured with `mcp/bench/latency.ts`, one wrapped call takes about 16 ms at 0 and at 1,500 records (72 ms at 1,500 before).
+
+**Lock queue.** Callers in one process wait for the lock in order, in memory, before taking the lockfile that excludes other processes; they used to poll the lockfile every 25 ms. The wait has the same five-second timeout.
+
 **Snapshot:** `getLedgerSnapshot` reads the ledger once and produces the 24-hour spend totals — by key `"${actor}|${resource}"` for rule limits and by actor alone (`actorTotals`, a prototype-less object) for budgets — and the list of open grants. A grant is open while an approved decision has an approval record and no later decision references it — derived by set difference, like `getPendingApprovals`, so recording a grant on the redeeming decision is also what spends it.
 
 Key functions:
@@ -165,11 +169,12 @@ Key functions:
 
 ### `approve.ts`
 
-Wraps `withLedgerLock` and enforces three pre-conditions before writing an `ApprovalEntry`:
+Wraps `withLedgerLock` and enforces four pre-conditions before writing an `ApprovalEntry`:
 
 1. Decision exists in the ledger.
 2. Decision status is `pending_approval`.
 3. No approval record for this decision already exists.
+4. If the decision records `approvers`, `via` is one of them, with roles resolved from the policy at `policyPath` as it is now. Otherwise an `approval_rejected` record is appended and `approval_forbidden` thrown. Fails closed on an unreadable policy, an undefined role or a missing `via`.
 
 ```ts
 approve(decisionId: string, options: { ledgerPath: string }): Promise<ApprovalEntry>
@@ -515,5 +520,9 @@ Paths are resolved relative to the config file's directory. Absolute paths are a
 **Single-writer ledger.** The file lock is process-level (`O_EXCL` on the `.lock` file). Multiple processes writing to the same ledger file will serialize correctly, but concurrent writes from the same process within a single lock scope are not supported.
 
 **Amount arithmetic is floating-point.** Daily totals are accumulated as JavaScript `number`. This is safe for the typical ranges (USD cents to hundreds of dollars) but is not suitable for high-precision financial accounting. The x402 module converts atomic units to floats using string arithmetic to avoid intermediate precision loss.
+
+**Record kinds.** A decision has no `kind`; other records do: `approval`, `approval_rejected` (an answer refused for its identity) and `policy_change` (the policy fingerprint differs from the last one seen; written inside `authorize()`'s lock just before the decision, so concurrent writers record a change once). All are chained and anchored the same way. Readers older than these kinds reject them as corruption.
+
+**Denial scope.** `applyDenial` refuses a pending request whose `grantSignature` a human denied, and sends to a human (`held: "denial"`) any non-denied request whose `denialScope` (actor, action, rail, resource, recipient) matches an unexpired denial.
 
 **Legacy records.** Records written before the hash-chain was introduced have no `integrity` block. They are accepted during ledger reads, as a prefix only, and flagged as `legacyRecordCount` in the integrity report. The hash chain treats the body hash of a legacy record as its effective hash for the chain computation, preserving forward integrity from the first signed record onward.

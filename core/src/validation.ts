@@ -55,6 +55,7 @@ const POLICY_FIELDS = {
   currency: true,
   tools: true,
   denialTtlSeconds: true,
+  roles: true,
 } as const satisfies Record<keyof Policy, true>;
 
 const RULE_FIELDS = {
@@ -68,6 +69,8 @@ const RULE_FIELDS = {
   maxDailyAmount: true,
   overLimit: true,
   dailyLimitPer: true,
+  scope: true,
+  approvers: true,
 } as const satisfies Record<keyof PolicyRule, true>;
 
 const TOOL_FIELDS = {
@@ -430,6 +433,23 @@ function validateRule(value: unknown, index: number): PolicyRule {
     Object.assign(rule, { dailyLimitPer: scope });
   }
 
+  if (value["scope"] !== undefined) {
+    const scope = value["scope"];
+    if (!VALID_BUDGET_SCOPES.includes(scope as BudgetScope)) {
+      throw new ShotokuError(
+        "policy_invalid",
+        `rules[${index}].scope must be ${VALID_BUDGET_SCOPES.join(" or ")}`,
+      );
+    }
+    if (rule.maxDailyAmount === undefined) {
+      throw new ShotokuError(
+        "policy_invalid",
+        `rules[${index}].scope needs maxDailyAmount: it says who a daily limit is counted for`,
+      );
+    }
+    Object.assign(rule, { scope });
+  }
+
   if (value["overLimit"] !== undefined) {
     // Each misuse is rejected rather than ignored, like a misspelled field: an
     // overLimit that can never apply means the author expected something else.
@@ -585,6 +605,63 @@ function validateToolMapping(value: unknown, index: number): ToolMapping {
   return mapping;
 }
 
+function validateRoles(value: unknown): Record<string, readonly string[]> {
+  if (!isRecord(value)) {
+    throw new ShotokuError("policy_invalid", "roles must map role names to lists of identities");
+  }
+  const roles: Record<string, readonly string[]> = Object.create(null) as Record<
+    string,
+    readonly string[]
+  >;
+  for (const [name, members] of Object.entries(value)) {
+    if (name.includes(":")) {
+      throw new ShotokuError("policy_invalid", `roles.${name}: a role name cannot contain ":"`);
+    }
+    if (!Array.isArray(members) || members.length === 0) {
+      throw new ShotokuError("policy_invalid", `roles.${name} must list at least one identity`);
+    }
+    for (const member of members) {
+      if (typeof member !== "string" || member.trim() === "") {
+        throw new ShotokuError("policy_invalid", `roles.${name} contains an invalid identity`);
+      }
+    }
+    roles[name] = [...(members as string[])];
+  }
+  return roles;
+}
+
+/**
+ * `approvers` entries are role names (no ":") or identities (`telegram:…`).
+ * A role the policy does not define is an error, not an empty set: a typo
+ * would otherwise lock every answer out, or read as if someone were allowed.
+ */
+function validateApprovers(
+  rawRules: readonly unknown[],
+  policy: Policy,
+  roles: Readonly<Record<string, readonly string[]>> | undefined,
+): void {
+  rawRules.forEach((raw, index) => {
+    if (!isRecord(raw) || raw["approvers"] === undefined) return;
+    const approvers = raw["approvers"];
+    const label = `rules[${index}].approvers`;
+    if (!Array.isArray(approvers) || approvers.length === 0) {
+      throw new ShotokuError("policy_invalid", `${label} must list at least one role or identity`);
+    }
+    for (const approver of approvers) {
+      if (typeof approver !== "string" || approver.trim() === "") {
+        throw new ShotokuError("policy_invalid", `${label} contains an invalid value`);
+      }
+      if (!approver.includes(":") && (roles === undefined || !Object.hasOwn(roles, approver))) {
+        throw new ShotokuError(
+          "policy_invalid",
+          `${label} names role "${approver}", which roles does not define`,
+        );
+      }
+    }
+    Object.assign(policy.rules[index]!, { approvers: [...(approvers as string[])] });
+  });
+}
+
 export function validatePolicy(value: unknown): Policy {
   if (!isRecord(value)) {
     throw new ShotokuError("policy_invalid", "Policy file must contain an object");
@@ -600,6 +677,10 @@ export function validatePolicy(value: unknown): Policy {
   const policy: Policy = {
     rules: value["rules"].map((rule, index) => validateRule(rule, index)),
   };
+
+  const roles = value["roles"] !== undefined ? validateRoles(value["roles"]) : undefined;
+  if (roles !== undefined) Object.assign(policy, { roles });
+  validateApprovers(value["rules"], policy, roles);
 
   if (value["budgets"] !== undefined) {
     if (!Array.isArray(value["budgets"])) {

@@ -1,9 +1,12 @@
 import type {
   ApprovalEntry,
+  ApprovalRejectedEntry,
   AuthorizeResponse,
   AuthorizationStatus,
   LedgerIntegrityReport,
   LedgerEntry,
+  PolicyChangeEntry,
+  PolicyWarning,
 } from "@shotoku/core";
 import { stat } from "node:fs/promises";
 import {
@@ -44,6 +47,10 @@ function formatAge(iso: string): string {
 
 export interface HistoryOptions {
   readonly approvals?: ApprovalEntry[];
+  /** Shown between the decisions they separate. */
+  readonly policyChanges?: readonly PolicyChangeEntry[];
+  /** Answers refused because their identity was not an approver. */
+  readonly rejections?: readonly ApprovalRejectedEntry[];
   readonly actor?: string;
   readonly since?: string;
   readonly status?: string;
@@ -64,8 +71,26 @@ export function formatHistoryTable(entries: LedgerEntry[], options: HistoryOptio
     (options.approvals ?? []).map((a) => [a.decisionId, a]),
   );
 
+  // Events that are not decisions, in time order, each printed just before
+  // the first decision at or after it.
+  const events = [
+    ...(options.policyChanges ?? []).map((change) => ({
+      at: change.timestamp,
+      line: policyChangeLine(change),
+    })),
+    ...(options.rejections ?? []).map((rejection) => ({
+      at: rejection.timestamp,
+      line: rejectionLine(rejection),
+    })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+  let nextEvent = 0;
+
   const lines: string[] = [];
   for (const entry of entries) {
+    while (nextEvent < events.length && events[nextEvent]!.at <= entry.timestamp) {
+      lines.push(events[nextEvent]!.line);
+      nextEvent += 1;
+    }
     const icon = STATUS_ICON[entry.response.status];
     const money = amountText(entry.request);
     const amount = money !== undefined ? ` ${money}` : "";
@@ -77,6 +102,8 @@ export function formatHistoryTable(entries: LedgerEntry[], options: HistoryOptio
       `${icon}  ${entry.decisionId}  ${entry.request.actor}  ${entry.request.action}  ${entry.request.resource}${amount}  ${formatAge(entry.timestamp)}${resolutionTag}`,
     );
   }
+
+  for (; nextEvent < events.length; nextEvent += 1) lines.push(events[nextEvent]!.line);
 
   const approved = entries.filter((e) => e.response.status === "approved").length;
   const denied = entries.filter((e) => e.response.status === "denied").length;
@@ -90,6 +117,34 @@ export function formatHistoryTable(entries: LedgerEntry[], options: HistoryOptio
   lines.push(summary);
 
   return lines.join("\n");
+}
+
+/** `sha256:` and the first 12 hex digits: enough to tell two policies apart. */
+function shortHash(hash: string): string {
+  return hash.startsWith("sha256:") ? `sha256:${hash.slice(7, 19)}` : hash.slice(0, 19);
+}
+
+function policyChangeLine(change: PolicyChangeEntry): string {
+  const what =
+    change.previousHash === null
+      ? `POLICY RECORDED  ${shortHash(change.policyHash)}`
+      : `POLICY CHANGED  ${shortHash(change.previousHash)} → ${shortHash(change.policyHash)}`;
+  return `⟳  ${what}  ${formatAge(change.timestamp)}`;
+}
+
+function rejectionLine(rejection: ApprovalRejectedEntry): string {
+  const verb = rejection.verdict === "approved" ? "approve" : "deny";
+  const who = rejection.via ?? "an answer with no identity";
+  const why = rejection.reason.includes("is not an approver")
+    ? `not an approver${rejection.reason.slice(rejection.reason.indexOf(" (needs:"))}`
+    : rejection.reason;
+  return `⊘  REFUSED ANSWER  ${rejection.decisionId}  ${who} tried to ${verb}: ${why}  ${formatAge(rejection.timestamp)}`;
+}
+
+/** The policy warnings, as a footer; empty when there are none. */
+export function formatPolicyWarnings(warnings: readonly PolicyWarning[]): string {
+  if (warnings.length === 0) return "";
+  return ["⚠ Policy warnings:", ...warnings.map((w) => `  • ${w.text}`)].join("\n");
 }
 
 export function formatStatus(
@@ -180,6 +235,8 @@ export function formatDecision(
   }
   if (entry.request.rail) lines.push(`  Rail:     ${entry.request.rail}`);
   lines.push(`  Time:     ${formatDateTime(entry.timestamp)}`);
+  if (entry.policyHash) lines.push(`  Policy:   ${shortHash(entry.policyHash)}`);
+  if (entry.approvers) lines.push(`  Approvers: ${entry.approvers.join(", ")}`);
   lines.push("");
   lines.push("  Reasons:");
   for (const reason of entry.response.reasons) {

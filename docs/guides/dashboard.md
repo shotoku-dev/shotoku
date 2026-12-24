@@ -18,7 +18,7 @@ Open the link. The page refreshes every two seconds.
 ## What it shows
 
 - **Pending, approved, denied, spent in 24 hours**, at the top.
-- **Pending approvals**: who wants to do what, for how much, and why a human is asked, with **Approve** and **Deny** buttons. Approving does what `shotoku approve` does: the agent's identical retry goes through, once. It is recorded with `"via": "dashboard"`.
+- **Pending approvals**: who wants to do what, for how much, and why a human is asked, with **Approve** and **Deny** buttons. Approving does what `shotoku approve` does: the agent's identical retry goes through, once. It is recorded with `"via": "dashboard:<identity>"`, and checked against the rule's [approvers](policies.md#who-may-approve).
 - **Budgets**: each agent budget from your policy, and each agent's spend on each tool or vendor against the daily limit of the rule it matched, with what remains.
 - **History**: every decision, newest first, with the human answer and where it came from (terminal, dashboard, or `telegram:<id>`). Sort, filter any column, or search them all. Click a row for its full reasons.
 - **Ledger integrity**, top right: whether the hash chain still verifies.
@@ -32,6 +32,7 @@ The tables are [AG Grid Community](https://www.ag-grid.com/) (MIT), served from 
 | `--port <n>` | `4402` | Port on 127.0.0.1. `0` picks a free one. |
 | `--policy <path>` | resolved as for every command | `shotoku where` shows which |
 | `--ledger <path>` | resolved as for every command | |
+| `--as <identity>` | `SHOTOKU_UI_IDENTITY`, else `<OS user>@<host>` | Who answers from this dashboard, recorded as `dashboard:<identity>`. A configured name, not a login: anyone who can start the dashboard can give any name. |
 
 ## How it is locked down
 

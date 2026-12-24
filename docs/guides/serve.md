@@ -170,6 +170,10 @@ It asks the server which files it uses, then tries to open each one as the user 
 - **Phone.** Run `shotoku telegram` as Shotoku's user, the same way as the server, with the bot token in that user's environment only. See [Approve from your phone](phone-approvals.md).
 - **Terminal.** `shotoku-admin approve dec_...` on Linux. On Windows, `shotoku.cmd approve dec_...` from step 4.
 
+If a rule names its [approvers](policies.md#who-may-approve), a terminal answer is recorded under the user the command runs as. On Linux that is `cli:shotoku@<host>`, not your own name; on Windows it is the account that opened the administrator terminal. A phone answer is `telegram:<your user ID>` either way.
+
+`shotoku wait` and `shotoku notify` read the ledger, so they run as Shotoku's user too. An agent does not need them: it makes the same call again.
+
 ## Settings
 
 | Variable | Default | |
@@ -179,6 +183,8 @@ It asks the server which files it uses, then tries to open each one as the user 
 | `SHOTOKU_MCP_PORT` | `8787` | Always on `127.0.0.1` |
 | `SHOTOKU_AGENTS` | `agents.json` in the home | The registered agents |
 | `SHOTOKU_URL`, `SHOTOKU_TOKEN` | `http://127.0.0.1:8787/mcp`, none | For `shotoku-mcp connect` |
+
+At startup the server prints the [policy warnings](policies.md#policy-warnings): in `serve.log` on Windows, in `journalctl -u shotoku` on Linux.
 
 The server does not start with a policy it cannot read, a ledger it cannot write, or `SHOTOKU_MCP_ALLOW_APPROVALS=1`. A server that crashes, or whose PayPal token runs out, is started again before the next call. A call that was already sent is never sent twice: if no answer came, the agent is told it may have gone through.
 

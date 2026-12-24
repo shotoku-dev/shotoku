@@ -57,6 +57,8 @@ afterEach(async () => {
 });
 
 /** Starts shotoku-mcp with a temporary home, never the machine's own ledger. */
+let stderrText = "";
+
 async function connect(extraEnv: Record<string, string>): Promise<Client> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
@@ -77,7 +79,11 @@ async function connect(extraEnv: Record<string, string>): Promise<Client> {
     args: ["--import", "tsx", serverEntry],
     cwd: mcpDir,
     env,
-    stderr: "ignore",
+    stderr: "pipe",
+  });
+  stderrText = "";
+  transport.stderr?.on("data", (chunk: Buffer) => {
+    stderrText += chunk.toString("utf8");
   });
   client = new Client({ name: "scripted-agent", version: "0.0.0" });
   await client.connect(transport);
@@ -141,6 +147,21 @@ describe("shotoku-mcp wrapping upstream servers", { timeout: 60_000 }, () => {
     const id = /request: {2}(dec_[0-9a-f]+)/.exec(first?.text ?? "")?.[1];
     expect(id).toBeDefined();
     expect(await readFile(ledgerPath, "utf8")).toContain(`"decisionId":"${id}"`);
+  });
+
+  it("warns at startup about what the policy leaves open", async () => {
+    await connect({ SHOTOKU_MCP_UPSTREAMS: upstreamsPath });
+    // stderr and stdout are separate pipes: give the warning time to arrive.
+    for (let i = 0; i < 50 && !stderrText.includes("approves spending"); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    // Findings 3 and 2: a spending rule with no total budget, and no approvers.
+    expect(stderrText).toContain(
+      "shotoku: warning: rules[0] (demo__pay_invoice) approves spending, but no budget caps an agent's daily total",
+    );
+    expect(stderrText).toContain(
+      "shotoku: warning: rules[0] (demo__pay_invoice) can ask a human but has no approvers",
+    );
   });
 
   it("passes an approved call through to the upstream server", async () => {

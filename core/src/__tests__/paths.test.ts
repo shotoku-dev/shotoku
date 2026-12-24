@@ -143,7 +143,8 @@ describe("concurrent writers using different spellings of one path", () => {
     );
 
     const report = await getLedgerIntegrity(plain);
-    expect(report.recordCount).toBe(20);
+    // 20 decisions and one policy_change: the lock let exactly one writer record it.
+    expect(report.recordCount).toBe(21);
     expect(await readDecisions(plain)).toHaveLength(20);
   }, 20_000);
 });
