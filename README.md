@@ -190,6 +190,7 @@ shotoku approve dec_063a20380ba7     # approve a pending decision
 shotoku ui                           # local dashboard: approvals, budgets, history
 shotoku telegram                     # approve or deny from your phone
 shotoku doctor                       # can an agent with this terminal get around Shotoku?
+shotoku agent add claude-code        # a token for an agent of shotoku-mcp serve
 ```
 
 See the [Quickstart guide](docs/guides/quickstart.md) for the full five-minute tour.
@@ -282,7 +283,7 @@ An agent whose only tools are wrapped MCP tools is held to your policy. An agent
 shotoku doctor
 ```
 
-It says what is within the agent's reach and changes no file. [What to do about it](docs/guides/mcp.md#if-your-agent-has-a-terminal).
+It says what is within the agent's reach and changes no file. To close it, run Shotoku as another user of your machine with `shotoku-mcp serve`: the agent gets a token that only lets it ask. See [Run Shotoku as its own user](docs/guides/serve.md).
 
 See the [MCP integration guide](docs/guides/mcp.md).
 
@@ -336,6 +337,7 @@ The `defaultVerdict` applies — `pending_approval` unless you set otherwise. It
 - [Writing policies](docs/guides/policies.md) — rules, limits, budgets, allowlists
 - [API reference](docs/reference/api.md) — every function and type
 - [MCP integration](docs/guides/mcp.md) — connect an agent, wrap MCP servers, price their tools
+- [Run Shotoku as its own user](docs/guides/serve.md) — for agents that have a terminal
 - [Dashboard](docs/guides/dashboard.md) — approvals, budgets and history in the browser
 - [Approve from your phone](docs/guides/phone-approvals.md) — Telegram approvals with one tap
 - [x402 integration](docs/guides/x402.md) — authorize agent payments

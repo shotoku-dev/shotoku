@@ -392,7 +392,14 @@ defaultVerdict: pending_approval`}
       </p>
       <ul style={S.ul}>
         <li style={S.li}>Give an agent that spends money no terminal and no file tools. Wrapping is strongest there.</li>
-        <li style={S.li}>If it needs a terminal, sandbox it so its commands cannot open Shotoku&rsquo;s folder or your host config.</li>
+        <li style={S.li}>
+          If it needs a terminal, run Shotoku as another user of your machine with{" "}
+          <InlineCode>shotoku-mcp serve</InlineCode>. The keys, the policy and the ledger are then in
+          files the agent cannot open, and the agent gets a token that only lets it ask. The{" "}
+          <a href="https://github.com/shotoku-dev/shotoku/blob/main/docs/guides/serve.md" style={{ color: "#DB0028", textDecoration: "none" }}>setup guide</a>{" "}
+          covers Windows and Linux.
+        </li>
+        <li style={S.li}>Or sandbox it so its commands cannot open Shotoku&rsquo;s folder or your host config.</li>
         <li style={S.li}>Keep Shotoku&rsquo;s secrets out of your user-wide environment. Every agent you start inherits it.</li>
       </ul>
       <p style={S.p}>

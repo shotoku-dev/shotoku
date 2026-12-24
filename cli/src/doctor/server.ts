@@ -72,12 +72,11 @@ export async function checkServer(
 
   const findings = await Promise.all(
     files.map(async ({ subject, path }): Promise<Finding> => {
-      // Reading is enough to use a key; for the rest it takes control.
-      if (subject === "Upstream keys" && (await probeRead(path)) === "granted") {
-        const notes = ["Readable.", "The agent can call these servers itself, without asking Shotoku."];
-        return { subject, reach: "reachable", path, notes };
-      }
-      return checkControl(subject, path, CONSEQUENCE[subject], replaceable);
+      const control = await checkControl(subject, path, CONSEQUENCE[subject], replaceable);
+      // For the keys, reading is enough: whoever has them needs no control.
+      if (subject !== "Upstream keys" || (await probeRead(path)) !== "granted") return control;
+      const notes = ["Readable.", "The agent can call these servers itself, without asking Shotoku."];
+      return { subject, reach: "reachable", path, notes };
     }),
   );
   if (files.some((file) => file.subject === "Upstream keys")) return findings;

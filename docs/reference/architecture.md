@@ -428,7 +428,11 @@ Full detail for a single decision: all request fields, all reasons, timestamp. I
 --upstreams <path>
 ```
 
-Reports whether the user running it can read the upstream keys, write the policy or the ledger, or see Shotoku's secrets in the environment and the host config. Finds the files in use from the Claude Desktop, Claude Code and Cursor configs (`cli/src/doctor/hosts.ts`), then opens each one and closes it again (`access.ts`): `fs.access()` ignores ACLs on Windows. Secret names are reported, never values. Verdicts: `✗ NOT ENFORCED`, `◷ INCOMPLETE` (a file was not found) and `✓ OUT OF REACH`; only the last exits `0`.
+Reports whether the user running it can read the upstream keys, write the policy or the ledger, or see Shotoku's secrets in the environment and the host config. Finds the files in use from the Claude Desktop, Claude Code and Cursor configs (`cli/src/doctor/hosts.ts`), then opens each one and closes it again (`access.ts`): `fs.access()` ignores ACLs on Windows. Secret names are reported, never values. Verdicts: `✗ NOT ENFORCED`, `◷ INCOMPLETE` (a file was not found) and `✓ OUT OF REACH`; only the last exits `0`. When a host config names a running `shotoku-mcp serve`, doctor asks its `GET /status` which files it uses and tries those (`server.ts`), including whether a folder above them can be moved away and replaced.
+
+**`shotoku agent add <name>` / `list` / `remove <name>`**
+
+The agents a `shotoku-mcp serve` answers, in `agents.json` (`core/src/agents.ts`). `add` prints a token once; the file holds its SHA-256. The server reads the file on every request, so a removal takes effect at once.
 
 **`shotoku approve <id>` / `shotoku deny <id>`**
 
@@ -504,7 +508,7 @@ Paths are resolved relative to the config file's directory. Absolute paths are a
 
 **Shotoku decides; it does not contain the agent.** It does not intercept syscalls or sandbox a process. An agent that calls `authorize()` and then ignores the decision is not stopped. Wrapping (`shotoku-mcp`) goes further: the call is forwarded only when approved, so an agent whose only tools are wrapped MCP tools cannot get past a denial.
 
-**Same OS user, same powers.** The agent host starts `shotoku-mcp` as the user the agent runs as. If that agent can run commands, it can read the upstream keys, edit the policy and write approvals to the ledger, and no check inside Shotoku can prevent it. Hash chaining makes edits to past records evident; it does not tell a forged approval from a real one. `shotoku doctor` reports what is within reach. See [If your agent has a terminal](../guides/mcp.md#if-your-agent-has-a-terminal).
+**Same OS user, same powers.** The agent host starts `shotoku-mcp` as the user the agent runs as. If that agent can run commands, it can read the upstream keys, edit the policy and write approvals to the ledger, and no check inside Shotoku can prevent it. Hash chaining makes edits to past records evident; it does not tell a forged approval from a real one. `shotoku doctor` reports what is within reach. The way out is another OS user: `shotoku-mcp serve` holds the files under its own account and takes requests over HTTP on `127.0.0.1`, one token per agent, with no route that approves. See [Run Shotoku as its own user](../guides/serve.md).
 
 **Policy is re-read on every call.** `loadPolicy()` reads and parses `policy.yaml` on each `authorize()` invocation. There is no caching. Policy changes take effect on the next call with no restart required. This trades a small I/O cost for operational simplicity.
 

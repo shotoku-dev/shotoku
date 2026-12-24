@@ -430,7 +430,8 @@ It finds the Shotoku server in your Claude Desktop, Claude Code or Cursor config
 What helps:
 
 - **Give an agent that spends money no terminal and no file tools.** This is the setup wrapping is strongest in.
-- **If it needs a terminal, sandbox it** so its commands cannot open Shotoku's folder or your host config. Claude Code [has a sandbox](https://code.claude.com/docs/en/sandboxing) on macOS, Linux and WSL2, not on native Windows.
+- **If it needs a terminal, run Shotoku as another user.** `shotoku-mcp serve` keeps the keys, the policy and the ledger in files the agent's user cannot open, and gives the agent a token that only lets it ask. See [Run Shotoku as its own user](serve.md).
+- **Or sandbox the agent** so its commands cannot open Shotoku's folder or your host config. Claude Code [has a sandbox](https://code.claude.com/docs/en/sandboxing) on macOS, Linux and WSL2, not on native Windows.
 - **Keep Shotoku's secrets out of your user-wide environment.** Every agent you start inherits it.
 
 What Shotoku cannot help with: another copy of a key (a `.env` file, a logged-in browser), an agent with admin rights, and anything that needs no key. Gating an Obsidian server does not stop a terminal from deleting the notes themselves.

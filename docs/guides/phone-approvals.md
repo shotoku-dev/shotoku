@@ -62,7 +62,7 @@ Your phone gets "Shotoku is watching." Leave it running while your agent works. 
 
 ## What it does not do
 
-**It is not a sandbox.** It puts your answer on another device, which is worth having: an agent can no longer reach the approval by typing into the terminal you are watching. But a process running as your user can still run `shotoku approve` or write the ledger directly. Real separation means the agent runs without access to Shotoku's files. Run `shotoku doctor` from the agent's terminal to see [whether it has any](mcp.md#if-your-agent-has-a-terminal).
+**It is not a sandbox.** It puts your answer on another device, which is worth having: an agent can no longer reach the approval by typing into the terminal you are watching. But a process running as your user can still run `shotoku approve` or write the ledger directly. Real separation means the agent runs without access to Shotoku's files: [run Shotoku as its own user](serve.md), and `shotoku telegram` with it. Run `shotoku doctor` from the agent's terminal to see [whether it has any](mcp.md#if-your-agent-has-a-terminal).
 
 **Keep the bot token away from the agent.** An agent that has it cannot press a button for you, but it can rewrite the message above the button, so you approve one thing while reading another. Set `SHOTOKU_TELEGRAM_BOT_TOKEN` in the terminal that runs `shotoku telegram`, not in your user-wide environment, which every agent you start inherits.
 

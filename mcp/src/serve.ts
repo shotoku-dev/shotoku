@@ -1,3 +1,4 @@
+import { appendFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { userInfo } from "node:os";
 import { isAbsolute, resolve } from "node:path";
@@ -6,6 +7,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
   agentsPath,
+  canonicalizeLedgerPath,
   errorCode,
   identifyAgent,
   readAgents,
@@ -205,9 +207,11 @@ export async function runServe(): Promise<void> {
     } catch {
       return refuse(`The Shotoku home "${home}" cannot be opened. Create it, or set SHOTOKU_HOME.`);
     }
-    const { policy } = await resolveShotokuPaths();
+    const { policy, ledger } = await resolveShotokuPaths();
     const loaded = await readPolicyFile(policy.path);
     if (!loaded.policy) return refuse(loaded.reason ?? "The policy could not be loaded.");
+    // Creates the ledger, and fails here rather than on the first payment.
+    await appendFile(await canonicalizeLedgerPath(ledger.path), "");
     const agentsFile = agentsPath(home);
     const agents = await readAgents(agentsFile);
 

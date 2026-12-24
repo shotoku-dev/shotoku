@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -190,7 +189,7 @@ describe("shotoku-mcp serve", { timeout: 60_000 }, () => {
       expect(answer.status).toBe(401);
       expect(answer.body).not.toContain("demo");
     }
-    expect(existsSync(ledgerPath)).toBe(false);
+    expect(await readFile(ledgerPath, "utf8")).toBe("");
 
     // The same request with the token goes through, so the 401s mean something.
     const accepted = await raw(port, { headers: { ...headers, Authorization: `Bearer ${token}` }, body });
@@ -310,6 +309,13 @@ describe("shotoku-mcp serve refuses to start", { timeout: 60_000 }, () => {
     expect(exitCode).toBe(1);
     expect(output).toMatch(reason);
     expect(output).not.toMatch(/\n\s+at /);
+  });
+
+  it("when it cannot write the ledger", async () => {
+    // Its folder cannot be made: a file of that name is in the way.
+    const { output, exitCode } = await serve({ SHOTOKU_LEDGER: join(dir, "policy.yaml", "decisions.jsonl") });
+    expect(exitCode).toBe(1);
+    expect(output).toMatch(/did not start/);
   });
 
   it("with a damaged agents file", async () => {

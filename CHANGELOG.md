@@ -5,7 +5,7 @@ All notable changes to the published packages. Versions are per package:
 
 ## Unreleased
 
-Proposed: `shotoku-mcp` 0.4.0, `@shotoku/core` 0.4.2, `shotoku-cli` 0.4.0.
+Proposed: `shotoku-mcp` 0.4.0, `@shotoku/core` 0.5.0, `shotoku-cli` 0.4.0.
 
 Fixes from a simulated accounts-payable company run against Shotoku with real
 AI agents (finding numbers are the simulation's).
@@ -32,11 +32,24 @@ AI agents (finding numbers are the simulation's).
 ### Added
 
 - `readPolicyFile()`: reads and validates a policy without throwing. (core)
+- **`shotoku-mcp serve`** runs Shotoku on its own, as another user of the
+  machine, so an agent with a terminal cannot open the upstream keys, the
+  policy or the ledger. Agents reach it on `127.0.0.1` with a token that names
+  them and only lets them ask. `shotoku-mcp connect` is for hosts that only
+  start local servers. See `docs/guides/serve.md`. (mcp)
+- **`shotoku agent add | list | remove`** manages those tokens; only a hash is
+  stored. `addAgent()`, `removeAgent()`, `readAgents()` and `identifyAgent()`
+  do the same from code. (cli, core)
+- Upstream servers that crash, or whose PayPal token runs out, are started
+  again before the next call instead of staying dead until the host restarts.
+  An approved call that got no answer says it may have gone through. (mcp)
 - **`shotoku doctor`** says whether an agent with a terminal could get around
   Shotoku. Run from the agent's terminal, it tries to read the upstream keys
   and to write the policy and the ledger that the Claude Desktop, Claude Code
-  or Cursor config points at, and looks for Shotoku's own secrets. It changes
-  no file, prints no secret value, and exits `0` only when everything is out
+  or Cursor config points at, and looks for Shotoku's own secrets. For a
+  running server it asks which files are in use and tries those, the agent
+  tokens and the programs included. It reports a locked file whose folder can
+  be moved away and replaced. It changes no file, prints no secret value, and exits `0` only when everything is out
   of reach. (cli)
 
 ### Fixed

@@ -162,6 +162,23 @@ Ledger
 
       <hr style={S.divider} />
 
+      {/* agent */}
+      <h2 style={S.h2} id="agent">agent</h2>
+      <CodeBlock
+        lang="bash"
+        code={`shotoku agent add <name>
+shotoku agent list
+shotoku agent remove <name>`}
+      />
+      <p style={S.p}>
+        The agents that may ask a running <InlineCode>shotoku-mcp serve</InlineCode>.{" "}
+        <InlineCode>add</InlineCode> prints a token once and stores only its hash. The token names the
+        agent in the ledger and lets it ask, never approve. <InlineCode>remove</InlineCode> revokes it
+        at once.
+      </p>
+
+      <hr style={S.divider} />
+
       {/* history */}
       <h2 style={S.h2}>history</h2>
       <CodeBlock lang="bash" code={`shotoku history [--actor <id>] [--since <window>] [--status <status>]`} />

@@ -166,6 +166,7 @@ shotoku authorize --actor --action --resource [--amount]
 shotoku status                        # pending approvals, and grants awaiting use
 shotoku where                         # which policy and ledger resolve here, and why
 shotoku doctor                        # whether an agent with this terminal could get around Shotoku
+shotoku agent add <name>              # issue a token for an agent of shotoku-mcp serve (also: list, remove)
 shotoku approve <decisionId>          # approve a pending decision
 shotoku deny <decisionId>             # deny a pending decision
 shotoku history [--actor] [--since] [--status]

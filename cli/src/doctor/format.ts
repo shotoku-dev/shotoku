@@ -14,7 +14,8 @@ const HEADLINE: Readonly<Record<Verdict, string>> = {
 
 const NEXT: Readonly<Record<Verdict, readonly string[]>> = {
   not_enforced: [
-    "→ Run Shotoku as another user, which keeps these files to itself: docs/guides/serve.md",
+    "→ Run Shotoku as another user, which keeps these files to itself:",
+    "  https://github.com/shotoku-dev/shotoku/blob/main/docs/guides/serve.md",
     "→ Or give this agent no terminal and no file tools.",
     "→ Then run shotoku doctor again, from the agent's own terminal.",
   ],
