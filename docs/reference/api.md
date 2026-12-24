@@ -74,6 +74,34 @@ Each returns an [`ApprovalEntry`](#approvalentry).
 
 ---
 
+## `waitForAnswer(decisionId, options)`
+
+Waits until a human approves or denies a pending decision, from any process.
+
+```ts
+import { authorize, waitForAnswer } from "@shotoku/core";
+
+const first = await authorize(request, options);
+if (first.status === "pending_approval") {
+  const answer = await waitForAnswer(first.decisionId, { ledgerPath, policyPath });
+  if (answer.status === "approved") {
+    const retry = await authorize(request, options); // before answer.retryBy
+  }
+}
+```
+
+| Field | Default | What it does |
+|---|---|---|
+| `ledgerPath` | required | Path to the local ledger file |
+| `policyPath` | — | Reads `grantTtlSeconds` for `retryBy`; 15 minutes without it |
+| `timeoutMs` | 15 minutes | How long to wait |
+| `pollMs` | 500 | How often to look at the ledger |
+| `signal` | — | An `AbortSignal` that stops the wait |
+
+Returns `{ status: "approved", approval, retryBy }`, `{ status: "denied", approval }`, or `{ status: "pending_approval" }` when the time runs out or the signal aborts. It throws if the decision does not exist or is not pending. It only reports the answer: the approved action still has to be called again, identically, before `retryBy`.
+
+---
+
 ## `AuthorizeRequest`
 
 Describes the action an agent wants to take.
@@ -298,6 +326,7 @@ interface PolicyRule {
     | "pending_approval"
     | { readonly maxAmount?: "denied" | "pending_approval"; readonly maxDailyAmount?: "denied" | "pending_approval" };
   readonly dailyLimitPer?: "resource" | "recipient";
+  readonly scope?: "per_actor" | "shared"; // whose spend maxDailyAmount counts
   readonly approvers?: readonly string[]; // role names or identities
 }
 ```

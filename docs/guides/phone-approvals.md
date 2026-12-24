@@ -61,6 +61,13 @@ Your phone gets "Shotoku is watching." Leave it running while your agent works. 
 - **Answered elsewhere.** If you approve in the terminal or the TUI instead, the Telegram message updates and loses its buttons. A tap on a decision that was already answered changes nothing and tells you so.
 - **One per bot.** Telegram delivers a bot's updates to a single reader. A second `shotoku telegram` on the same bot stops with an explanation.
 
+## Without a phone: wait, or a web address
+
+An application that asked can learn the answer without rereading the ledger:
+
+- **`waitForAnswer(decisionId, { ledgerPath })`** in code, or **`shotoku wait <decisionId>`** in a script, returns as soon as a human approves or denies, from any channel. It gives `retryBy`, when the approval expires (`grantTtlSeconds`, 15 minutes by default): make the same call again before then. Out of time, it says the request is still pending; it never says approved without an approval in the ledger. `shotoku wait` exits 0 approved, 1 denied, 2 still pending.
+- **`shotoku notify --webhook https://…`** posts a JSON body for each new request that needs a human (`"event": "pending"`) and each answer (`"event": "answered"`, with `verdict`, `via` and `retryBy`). It carries what the Telegram message shows and nothing else of the request. With `SHOTOKU_WEBHOOK_SECRET` set, each body is signed: `X-Shotoku-Signature: sha256=<HMAC-SHA256 of the body>`. Only `https://` addresses, or `http://` to this machine. A failing address is tried three times and the failure printed; it never delays or changes a decision.
+
 ## What it does not do
 
 **It is not a sandbox.** It puts your answer on another device, which is worth having: an agent can no longer reach the approval by typing into the terminal you are watching. But a process running as your user can still run `shotoku approve` or write the ledger directly. Real separation means the agent runs without access to Shotoku's files.

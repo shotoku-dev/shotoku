@@ -73,6 +73,28 @@ AI agents (finding numbers are the simulation's).
   (core, cli, mcp)
 - `readPolicyFile()`: reads and validates a policy without throwing. (core)
 
+- **A daily limit shared by agents** (#5): `scope: shared` on a rule
+  counts its `maxDailyAmount` for every agent its `actor` matches, per
+  resource or, with `dailyLimitPer: recipient`, per counterparty. Two agents
+  paying one supplier at once, from two processes, stay under the limit.
+  (core)
+- **Knowing when a human answered** (#8): `waitForAnswer()` returns as soon
+  as an answer is in the ledger, with `retryBy`; `shotoku wait <id>` does
+  the same in scripts; `shotoku notify --webhook <url>` posts each new
+  request for a human and each answer, signed with `SHOTOKU_WEBHOOK_SECRET`.
+  The 15-minute approval lifetime is unchanged. (core, cli)
+
+### Performance
+
+- **A decision no longer depends on the ledger's size** (#9). A process
+  verifies only what was appended since its last read, reads in full when
+  the file changed any other way and every five minutes, and fails closed on
+  corruption as before. Callers in one process queue for the lock instead of
+  polling it. Through the real `shotoku-mcp` (`mcp/bench/latency.ts`), one
+  call at a time: 18 ms empty, 72 ms at 1,500 records before; 16 ms and
+  15 ms after. Six at once at 1,500 records: 337 ms before, 46 ms after.
+  (core)
+
 ### Compatibility
 
 - Policies without `roles`, `approvers` or the new settings decide as

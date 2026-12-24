@@ -189,6 +189,8 @@ shotoku decision dec_063a20380ba7    # full detail for one decision
 shotoku approve dec_063a20380ba7     # approve a pending decision
 shotoku ui                           # local dashboard: approvals, budgets, history
 shotoku telegram                     # approve or deny from your phone
+shotoku wait dec_063a20380ba7        # block until a human answers
+shotoku notify --webhook https://…   # post new requests and answers to your app
 ```
 
 See the [Quickstart guide](docs/guides/quickstart.md) for the full five-minute tour.

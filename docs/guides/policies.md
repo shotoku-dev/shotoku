@@ -68,6 +68,7 @@ Because the first match wins, **put your most specific rules first and your catc
   maxAmount: 50             # optional
   maxDailyAmount: 200       # optional
   dailyLimitPer: recipient  # optional — count maxDailyAmount per counterparty
+  scope: shared             # optional — count maxDailyAmount for every agent the rule names
   overLimit: pending_approval # optional
   approvers: [telegram:111222333] # optional — who may answer what this rule asks
 ```
@@ -83,6 +84,7 @@ Because the first match wins, **put your most specific rules first and your catc
 | `maxAmount` | no | Per-transaction cap. A matching request above this amount is **denied**, even if `verdict` is `approved`. |
 | `maxDailyAmount` | no | Rolling 24-hour spend cap for this resource. If today's approved spend plus this request would exceed it, the request is **denied**. |
 | `overLimit` | no | What a request over `maxAmount` or `maxDailyAmount` gets: `denied` (the default) or `pending_approval`, which asks a human instead. Only on a rule with `verdict: approved` and at least one limit. A string applies to both limits; to set each one, use `overLimit: { maxAmount: pending_approval, maxDailyAmount: denied }`. A limit the object does not name is denied. |
+| `scope` | no | Whose spend `maxDailyAmount` counts. `per_actor` (the default): the requesting agent's alone, so two agents each have the full limit. `shared`: every agent the rule's `actor` matches (all agents, without one) draws on one daily limit, per resource or, with `dailyLimitPer: recipient`, per counterparty. Needs `maxDailyAmount`. |
 | `approvers` | no | Who may approve or deny a request this rule sends to a human: role names from `roles`, or identities as approvals record them (`telegram:<id>`, `cli:<user>@<host>`, `dashboard:<name>`). See [Who may approve](#who-may-approve). |
 | `dailyLimitPer` | no | What `maxDailyAmount` is counted per. `resource` (the default): per actor and resource. `recipient`: per actor, resource **and counterparty**, so each vendor has its own ceiling. A request with no recipient cannot be checked against it and is held for a human. Needs `maxDailyAmount`. |
 
@@ -90,7 +92,7 @@ A few things worth knowing:
 
 - **A request with no `amount` is held for approval when the matched rule has `maxAmount` or `maxDailyAmount`.** A missing amount is not zero: the limit cannot be checked, so a human decides (`Amount unknown; the $100 per-transaction limit cannot be checked`). A wrapped MCP tool carries an amount only when a [`tools`](#reading-amounts-from-tool-arguments) mapping or a pricer gives it one; otherwise a limit on its rule holds every call. Give tools that cost nothing a rule without limits.
 - The daily total is computed from the ledger — only **approved** decisions for the same actor and resource count toward it. Denied and pending requests do not consume budget.
-- `maxDailyAmount` is **per resource** unless `dailyLimitPer: recipient` makes it per counterparty. A `resource: "*"` rule with `maxDailyAmount: 200` allows 200 for each distinct resource, not 200 in total. To cap an agent's total, use [`budgets`](#agent-budgets).
+- `maxDailyAmount` is **per agent** unless `scope: shared` counts it for every agent the rule names, and **per resource** unless `dailyLimitPer: recipient` makes it per counterparty. A `resource: "*"` rule with `maxDailyAmount: 200` allows 200 for each distinct resource, not 200 in total. To cap an agent's total, use [`budgets`](#agent-budgets).
 - The limits act as a safety net on top of an `approved` verdict. A rule can say "approved" and still produce a denial if a cap is exceeded — and the decision will tell the user which cap.
 - **Unknown fields are rejected, not ignored.** A typo like `maxAmonut` makes the whole policy invalid rather than silently dropping the cap. A misspelled limit should fail loudly, not quietly weaken your policy.
 
@@ -352,6 +354,19 @@ defaultVerdict: denied
 ```
 
 `overLimit: pending_approval` instead would send the daily cap to a human too.
+
+With more than one paying agent, add `scope: shared` to the rule: otherwise each agent has its own €5000 per vendor, and two of them can pay one vendor €7600 in a day. With it, the €5000 holds for the vendor whichever agent pays, even when two agents in two processes pay at the same moment: `authorize()` holds the ledger lock from reading the totals to recording the decision.
+
+```yaml
+rules:
+  - resource: demo-bank__pay_invoice
+    actor: "ap-*"
+    verdict: approved
+    maxAmount: 2000
+    maxDailyAmount: 5000
+    dailyLimitPer: recipient
+    scope: shared          # one €5000 per vendor for every ap-* agent together
+```
 
 Every limit is checked before the verdict, and a limit that denies wins over one that asks: a €4200 invoice to a vendor already paid €4200 today is refused outright, not sent for approval. A human approval lifts only the limits it was asked about. If the daily cap is reached between the approval and the agent's retry (a €1900 invoice paid meanwhile), the retry is checked again: refused with `maxDailyAmount: denied`, or a new question naming both limits with `pending_approval`. A different ceiling for one vendor is a rule with `recipients: [V-042]` placed above the general one.
 
