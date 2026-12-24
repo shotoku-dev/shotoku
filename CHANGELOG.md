@@ -84,6 +84,26 @@ AI agents (finding numbers are the simulation's).
   request for a human and each answer, signed with `SHOTOKU_WEBHOOK_SECRET`.
   The 15-minute approval lifetime is unchanged. (core, cli)
 
+- **Simulated time** (#10): `clock` on `authorize()` and `approve()`, and
+  `SHOTOKU_CLOCK_FILE` for every Shotoku process (`{"r0", "s0", "x"}`: at
+  real time r0 it was simulated time s0, x times faster). Never part of a
+  request. A file that cannot be read stops the process; a clock that gives
+  no valid time denies. The MCP server and `shotoku where` say when time is
+  simulated. (core, cli, mcp)
+- **`shotoku policy check`** validates a policy file and lists what it
+  holds and the warnings; **`shotoku policy try`** shows what it decides for
+  a request (`--args` through the tools mapping, `--times` to try limits,
+  `--from-ledger` to start from today's records), with the real
+  `authorize()` on a throwaway ledger: nothing is recorded (#11). (cli)
+
+### Documentation
+
+- `resource` patterns: the guide said "exact or `*`" in one place and used
+  `openai.com/*` in another. `*` has always worked anywhere in a pattern;
+  the guide now says so, and tests pin it (#11).
+- What the approver sees on each surface, and what Shotoku does not check
+  (#11, with #2's approver roles).
+
 ### Performance
 
 - **A decision no longer depends on the ledger's size** (#9). A process

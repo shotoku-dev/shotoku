@@ -46,7 +46,7 @@ Rules are evaluated **top to bottom. The first rule that matches wins** — late
 
 A rule matches a request when **all** of these are true:
 
-1. The `resource` matches — either an exact string, or `"*"` (matches anything).
+1. The `resource` matches — an exact string, or a pattern with `*` anywhere in it, standing for any run of characters (none included): `"*"` matches anything, `demo-bank__*` every tool of that server, `*.openai.com` every subdomain, `mail__*_email` both `mail__send_email` and `mail__draft_email`. Every other character is literal, and case counts.
 2. The `actor` matches — the request's actor matches the rule's `actor` pattern, or the rule omits `actor` (then it matches every actor).
 3. The `actions` matches — the request's action is in the rule's `actions` list, or the rule omits `actions` (then it matches every action).
 4. The `rails` matches — the request's `rail` is in the rule's `rails` list, or the rule omits `rails` (then it matches every rail).
@@ -241,6 +241,8 @@ rules:
 - A role name cannot contain `:`; an entry with `:` is an identity. A role the policy does not define is an error, not an empty list.
 - A rule that can ask a human and has no `approvers` keeps the old behaviour, and the policy warnings name it.
 
+**What the person who decides sees.** Every surface that asks (Telegram, the dashboard, the TUI, `shotoku status`, `shotoku decision`, the webhook) shows the same things: the agent, the tool or vendor, the amount in its currency and where it came from (a pricer's quote, an argument), the counterparty, the arguments your policy lists under [`show`](#reading-amounts-from-tool-arguments), the reasons the policy gave, and the approvers it needs. Not the other arguments, and nothing from outside Shotoku: whether the invoice exists, whether the supplier's bank details changed last week, what the customer's history is. Put what the approver needs to judge in `show`; checking requests against your own records is for your application, before it calls.
+
 **What this does not protect against.** An identity is what the channel says: `cli:marie@finance-pc` is whoever runs as that OS user on that machine, and `dashboard:<name>` is what `--as` was given. And a program that can write the ledger file can append any approval it likes. Approver roles stop the wrong person answering through Shotoku; they are not authentication. Signed approvals and single sign-on are not part of Shotoku today.
 
 ---
@@ -395,13 +397,34 @@ Only OpenAI is allowed. Everything else is denied outright instead of waiting fo
 
 ## Testing a policy
 
-You do not have to guess. Run a request through it and read the decision:
+You do not have to guess, and you do not have to write to your ledger to find out.
 
 ```bash
-shotoku authorize --actor test --action purchase --resource openai.com --amount 75
+shotoku policy check
 ```
 
-The output names the rule that matched and the check that decided the outcome. Iterate on the file until the decisions match your intent.
+says whether the file is valid (and if not, the field at fault), what it holds, its fingerprint, and the [policy warnings](#policy-warnings).
+
+```bash
+shotoku policy try --actor ap-agent --resource demo-bank__pay_invoice \
+  --args '{"amount_eur": 1900, "vendor_id": "V-STEEL"}' --times 3
+```
+
+shows what the policy decides, with the reasons. It runs the real `authorize()` against a throwaway ledger that is deleted afterwards; nothing is recorded in yours. The request is a tool call by default (`--action mcp_tool`); give `--args` to go through your `tools` mapping as a wrapped call would, or `--amount`, `--currency` and `--recipient` directly. `--times 3` makes the same request three times in a row, each approved one counting toward the next, which is how to see a daily or per-supplier limit at work: here the third invoice is refused. `--from-ledger` starts from a copy of your ledger instead of an empty one, with today's totals and the open approvals and denials.
+
+For limits over time, set a [simulated clock](#simulated-time).
+
+## Simulated time
+
+`SHOTOKU_CLOCK_FILE` names a JSON file that every Shotoku process (the CLI, the MCP server, the dashboard, the Telegram bot) takes the time from: decision timestamps, the 24-hour windows of limits and budgets, how long approvals and denials last.
+
+```json
+{ "r0": 1798106533647, "s0": 1799053200000, "x": 60 }
+```
+
+At real time `r0` (milliseconds since 1970) it was simulated time `s0`, and simulated time runs `x` times faster: 60 is an hour a minute, 0 stops the clock at `s0`. The file is reread every 100 ms, so a test can move time while Shotoku runs, and the time never goes back. A file that cannot be read stops the process; the MCP server and `shotoku where` say when time is simulated. Code that embeds Shotoku can pass `clock` to `authorize()` and `approve()` instead.
+
+It is configuration, like the policy path: nothing an agent sends can change the time, and whoever can set it can also change the policy. Do not set it in production.
 
 ---
 

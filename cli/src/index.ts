@@ -55,6 +55,7 @@ import { createTelegramClient } from "./telegram/api.js";
 import { telegramConfigFromEnv } from "./telegram/config.js";
 import { runTelegram } from "./telegram/run.js";
 import { createWebhookNotifier, webhookUrlProblem } from "./notify/webhook.js";
+import { checkPolicy, tryPolicy } from "./policy-check.js";
 import { startDashboard } from "./ui/server.js";
 import { dashboardIdentity, localVia } from "./via.js";
 
@@ -491,6 +492,91 @@ program
       log: (line) => console.log(line),
     });
   });
+
+const policyCommand = program
+  .command("policy")
+  .description("Check a policy file, or try a request against it, without recording anything");
+
+policyCommand
+  .command("check")
+  .description("Validate the policy and list what it leaves open")
+  .option("--policy <path>", "Path to policy file")
+  .action(async (opts: { policy?: string }) => {
+    const { policyPath } = await resolveRuntimePaths(opts);
+    const result = await checkPolicy(policyPath);
+    console.log(result.text);
+    process.exitCode = result.ok ? 0 : 1;
+  });
+
+policyCommand
+  .command("try")
+  .description("Show what the policy decides for a request; the ledger is not touched")
+  .requiredOption("--actor <id>", "Agent identifier")
+  .requiredOption("--resource <resource>", "Tool or vendor, e.g. demo-bank__pay_invoice")
+  .option("--action <action>", `Action (${VALID_ACTIONS.join(", ")})`, "mcp_tool")
+  .option("--amount <number>", "Amount, in the policy's currency unless --currency says otherwise")
+  .option("--currency <code>", "ISO currency of the amount")
+  .option("--recipient <id>", "Counterparty: a vendor, customer or address")
+  .option("--args <json>", "Tool arguments as JSON, read through the policy's tools mapping")
+  .option("--times <n>", "Make the request n times in a row; approved ones count toward the next", "1")
+  .option("--from-ledger", "Start from a copy of the ledger's records instead of an empty ledger")
+  .option("--policy <path>", "Path to policy file")
+  .option("--ledger <path>", "Path to ledger file (read only, with --from-ledger)")
+  .action(
+    async (opts: {
+      actor: string;
+      resource: string;
+      action: string;
+      amount?: string;
+      currency?: string;
+      recipient?: string;
+      args?: string;
+      times: string;
+      fromLedger?: boolean;
+      policy?: string;
+      ledger?: string;
+    }) => {
+      if (!isAgentAction(opts.action)) {
+        throw new Error(`Invalid action "${opts.action}". Valid actions: ${VALID_ACTIONS.join(", ")}`);
+      }
+      const times = Number(opts.times);
+      if (!Number.isInteger(times) || times < 1 || times > 100) {
+        throw new Error(`Invalid --times "${opts.times}". Give a whole number from 1 to 100.`);
+      }
+      let args: Record<string, unknown> | undefined;
+      if (opts.args !== undefined) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(opts.args);
+        } catch {
+          throw new Error(`--args is not valid JSON: ${opts.args}`);
+        }
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+          throw new Error('--args must be a JSON object, e.g. --args \'{"amount_eur": 1900}\'');
+        }
+        args = parsed as Record<string, unknown>;
+      }
+      const amount = opts.amount !== undefined ? parseAmountOption(opts.amount) : undefined;
+      const { policyPath, ledgerPath } = await resolveRuntimePaths(opts);
+      const result = await tryPolicy({
+        policyPath,
+        ledgerPath,
+        request: {
+          actor: opts.actor,
+          action: opts.action,
+          resource: opts.resource,
+          ...(opts.action === "mcp_tool" ? { rail: "mcp" as const } : {}),
+          ...(amount !== undefined ? { amount } : {}),
+          ...(opts.currency !== undefined ? { currency: opts.currency } : {}),
+          ...(opts.recipient !== undefined ? { recipient: opts.recipient } : {}),
+        },
+        ...(args !== undefined ? { arguments: args } : {}),
+        times,
+        fromLedger: opts.fromLedger === true,
+      });
+      console.log(result.text);
+    },
+  );
 
 program
   .command("notify")

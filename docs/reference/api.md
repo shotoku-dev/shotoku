@@ -47,6 +47,9 @@ Shotoku fails closed. If a request is malformed, the policy file is missing or i
 |---|---|---|
 | `policyPath` | yes | Path to your `policy.yaml` rules file |
 | `ledgerPath` | yes | Path to the local file where decisions are stored |
+| `arguments` | no | A tool call's raw arguments, read through the policy's `tools` mapping |
+| `receiptSecret` | no | Signs a receipt on approved decisions |
+| `clock` | no | `() => Date`, the current time. Defaults to `SHOTOKU_CLOCK_FILE`, else the system time. Never taken from the request. See [Simulated time](../guides/policies.md#simulated-time) |
 
 ---
 
@@ -69,6 +72,7 @@ They throw if the decision does not exist, is not pending, or has already been r
 | `ledgerPath` | yes | Path to the local ledger file |
 | `via` | no | Who is answering, as the channel names them (`telegram:<id>`, `cli:<user>@<host>`, `dashboard:<name>`). Recorded on the approval and checked against the decision's approvers |
 | `policyPath` | no | Resolves the roles a decision's approvers name. A decision that names a role cannot be answered without it |
+| `clock` | no | The current time, as for `authorize()` |
 
 Each returns an [`ApprovalEntry`](#approvalentry).
 
