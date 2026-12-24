@@ -27,6 +27,7 @@ import {
   getApprovalRejections,
   getLedgerIntegrity,
   getPolicyChanges,
+  waitForAnswer,
   policyWarnings,
   readPolicyFile,
   formatMoney,
@@ -51,6 +52,7 @@ import { explainRuntimePaths, resolveRuntimePaths } from "./config.js";
 import { createTelegramClient } from "./telegram/api.js";
 import { telegramConfigFromEnv } from "./telegram/config.js";
 import { runTelegram } from "./telegram/run.js";
+import { createWebhookNotifier, webhookUrlProblem } from "./notify/webhook.js";
 import { startDashboard } from "./ui/server.js";
 import { dashboardIdentity, localVia } from "./via.js";
 
@@ -483,6 +485,77 @@ program
       log: (line) => console.log(line),
     });
   });
+
+program
+  .command("notify")
+  .description("Post each new request for a human, and each answer, to a web address")
+  .requiredOption("--webhook <url>", "https:// address to post to (http:// only for localhost)")
+  .option("--policy <path>", "Path to policy file")
+  .option("--ledger <path>", "Path to ledger file")
+  .action(async (opts: { webhook: string; policy?: string; ledger?: string }) => {
+    const problem = webhookUrlProblem(opts.webhook);
+    if (problem) throw new Error(problem);
+    const { ledgerPath, policyPath } = await resolveRuntimePaths(opts);
+    const secret = process.env["SHOTOKU_WEBHOOK_SECRET"];
+    const notifier = createWebhookNotifier({
+      url: opts.webhook,
+      ledgerPath,
+      policyPath,
+      since: new Date(),
+      log: (line) => console.log(line),
+      ...(secret ? { secret } : {}),
+    });
+    process.on("SIGINT", () => {
+      console.log("\nStopped.");
+      process.exit(0);
+    });
+    console.log(`Watching ${ledgerPath}`);
+    console.log(
+      `New requests for a human and their answers are posted to ${opts.webhook}${secret ? ", signed" : ""}. Ctrl+C to stop.`,
+    );
+    for (;;) {
+      await notifier.check().catch((error: unknown) => {
+        console.log(`Could not read the ledger: ${toUserSafeMessage(error)}`);
+      });
+      await new Promise((resolveTick) => setTimeout(resolveTick, 1000));
+    }
+  });
+
+program
+  .command("wait <decisionId>")
+  .description("Wait until a human approves or denies a pending decision")
+  .option("--timeout <minutes>", "How long to wait", "15")
+  .option("--policy <path>", "Path to policy file")
+  .option("--ledger <path>", "Path to ledger file")
+  .action(async (decisionId: string, opts: { timeout: string; policy?: string; ledger?: string }) => {
+    const minutes = Number(opts.timeout);
+    if (!Number.isFinite(minutes) || minutes <= 0) {
+      throw new Error(`Invalid --timeout "${opts.timeout}". Give a number of minutes, e.g. --timeout 5`);
+    }
+    const { ledgerPath, policyPath } = await resolveRuntimePaths(opts);
+    const answer = await waitForAnswer(decisionId, {
+      ledgerPath,
+      policyPath,
+      timeoutMs: minutes * 60_000,
+    });
+    if (answer.status === "approved") {
+      console.log(`✓ Approved as ${answer.approval.approvalId}${answer.approval.via ? ` by ${answer.approval.via}` : ""}.`);
+      console.log(`  → Make the same call again before ${formatClock(answer.retryBy)}; after that it is a new question.`);
+      return;
+    }
+    if (answer.status === "denied") {
+      console.log(`✗ Denied as ${answer.approval.approvalId}${answer.approval.via ? ` by ${answer.approval.via}` : ""}.`);
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`◷ Still pending after ${minutes} min.`);
+    console.log(`  → Run: shotoku wait ${decisionId}`);
+    process.exitCode = 2;
+  });
+
+function formatClock(iso: string): string {
+  return new Date(iso).toLocaleTimeString("en-US", { hour12: false });
+}
 
 program.parseAsync().catch((err: unknown) => {
   const message = toUserSafeMessage(err);
