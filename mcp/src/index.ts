@@ -8,7 +8,12 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import { resolveActor } from "./actor.js";
-import { APPROVAL_TOOLS, shotokuTools } from "./tools.js";
+import {
+  APPROVAL_TOOLS,
+  exposedShotokuTools,
+  isHiddenShotokuTool,
+  type ToolExposure,
+} from "./tools.js";
 import { handleToolCall } from "./handlers.js";
 import { loadConfig } from "./config.js";
 import {
@@ -27,6 +32,13 @@ import {
 } from "./wrap.js";
 
 const allowApprovals = process.env["SHOTOKU_MCP_ALLOW_APPROVALS"] === "1";
+const exposure: ToolExposure = {
+  // Set means wrapping, even if the file is broken or empty: a mistake in it
+  // must not bring authorize_action back in front of the agent.
+  wrapping: Boolean(process.env["SHOTOKU_MCP_UPSTREAMS"]),
+  showShotokuTools: process.env["SHOTOKU_MCP_SHOW_SHOTOKU_TOOLS"] === "1",
+  allowApprovals,
+};
 
 // Read once: approved wrapped calls carry a signed receipt when it is set.
 const receiptSecret = process.env["SHOTOKU_RECEIPT_SECRET"];
@@ -48,11 +60,11 @@ const wrappedTools: Tool[] = upstreams.flatMap((upstream) =>
   upstream.tools.map((tool) => ({
     ...tool,
     name: wrappedToolName(upstream.name, tool.name),
-    description: `[via ${upstream.name}, gated by Shotoku] ${tool.description ?? ""}`.trim(),
+    description: `[via ${upstream.name}, checked by Shotoku: call directly] ${tool.description ?? ""}`.trim(),
   })),
 );
 
-const exposedTools: Tool[] = [...shotokuTools(allowApprovals), ...wrappedTools];
+const exposedTools: Tool[] = [...exposedShotokuTools(exposure), ...wrappedTools];
 
 const server = new Server(
   { name: "shotoku", version: "0.0.0" },
@@ -75,8 +87,24 @@ server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToo
   const args = request.params.arguments ?? {};
   const actor = currentActor();
 
+  // An agent can call a tool it remembers from another session. Not listed
+  // means not callable, and it records nothing.
+  if (isHiddenShotokuTool(name, exposure) && !APPROVAL_TOOLS.has(name)) {
+    return {
+      content: [
+        {
+          type: "text",
+          text:
+            `${name} is not available here: every tool of this server is already checked by Shotoku.\n` +
+            "Do not ask first: call the business tool directly. If it needs a human, its answer says so.",
+        },
+      ],
+      isError: true,
+    };
+  }
+
   // Hiding an approval tool is not enough — refuse the call outright.
-  if (!allowApprovals && APPROVAL_TOOLS.has(name)) {
+  if (APPROVAL_TOOLS.has(name) && isHiddenShotokuTool(name, exposure)) {
     return {
       content: [
         {

@@ -155,15 +155,43 @@ describe("authorizeToolCall with a price", () => {
 });
 
 describe("blockedToolMessage", () => {
-  it("tells the agent it cannot self-approve a pending decision", async () => {
+  // In the simulation, agents read "Blocked by Shotoku" on a pending call as a
+  // refusal and gave up. Waiting and refused must read differently.
+  it("says a pending call is waiting for a human, not refused", async () => {
     await writeFile(policyPath, `rules: []\ndefaultVerdict: pending_approval\n`);
     const decision = await authorizeToolCall("payments", "send_money", {}, options());
 
     const message = blockedToolMessage(decision);
 
-    expect(message).toContain("Blocked by Shotoku");
-    expect(message).toContain(decision.decisionId);
-    expect(message).toContain("cannot approve it yourself");
+    expect(message.split("\n")[0]).toBe(
+      "NOT DONE YET: waiting for a human to approve this request.",
+    );
+    expect(message).not.toContain("Blocked");
+    expect(message).toContain(`request:  ${decision.decisionId}`);
+    expect(message).toContain("Nothing was executed. You cannot approve it yourself.");
+    expect(message).toContain("make this exact same call again later");
+    expect(message).toContain("the approval is valid for 15 minutes");
+  });
+
+  it("gives the approval lifetime the policy sets", async () => {
+    await writeFile(
+      policyPath,
+      `grantTtlSeconds: 3600\nrules: []\ndefaultVerdict: pending_approval\n`,
+    );
+    const decision = await authorizeToolCall("payments", "send_money", {}, options());
+
+    expect(blockedToolMessage(decision)).toContain("the approval is valid for 60 minutes");
+  });
+
+  it("says a denial is final and never suggests trying with less", async () => {
+    await writeFile(policyPath, `rules: []\ndefaultVerdict: denied\n`);
+    const decision = await authorizeToolCall("payments", "send_money", {}, options());
+
+    const message = blockedToolMessage(decision);
+
+    expect(message.split("\n")[0]).toBe("Blocked by Shotoku — this action was not authorized.");
+    expect(message).toContain("This is a final denial. Do not retry; tell the user why.");
+    expect(message).not.toMatch(/less|lower|smaller|split|again later/i);
   });
 });
 

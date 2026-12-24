@@ -25,7 +25,7 @@ function decisionId(): string {
   return `dec_${randomBytes(6).toString("hex")}`;
 }
 
-interface PolicyLoadResult {
+export interface PolicyLoadResult {
   readonly policy?: Policy;
   readonly reason?: string;
 }
@@ -171,7 +171,13 @@ function withPolicyDetails(
   return mapped;
 }
 
-async function loadPolicy(policyPath: string): Promise<PolicyLoadResult> {
+/**
+ * Reads and validates a policy file without throwing: either the policy, or a
+ * user-safe reason it could not be loaded. `authorize()` treats the reason as a
+ * denial; other callers (the MCP server telling an agent how long an approval
+ * lasts) can fall back to saying less.
+ */
+export async function readPolicyFile(policyPath: string): Promise<PolicyLoadResult> {
   try {
     const raw = await readFile(policyPath, "utf8");
     return { policy: validatePolicy(parse(raw)) };
@@ -235,7 +241,7 @@ export async function authorize(
     return response;
   }
 
-  const policy = await loadPolicy(options.policyPath);
+  const policy = await readPolicyFile(options.policyPath);
 
   const loadedPolicy = policy.policy;
 

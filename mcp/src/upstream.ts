@@ -105,7 +105,8 @@ export function parseUpstreamConfigs(raw: string): UpstreamParseResult {
 
 /**
  * Load upstream servers from the file at `SHOTOKU_MCP_UPSTREAMS`. When unset,
- * wrapping is off and Shotoku exposes only its own tools.
+ * wrapping is off and Shotoku exposes only its own tools. When set, Shotoku's
+ * own tools are hidden even if the file yields no server (see `tools.ts`).
  *
  * This never throws. A stray comma in the file used to kill the process before
  * it could answer its host, and a host reports that as nothing more useful than
@@ -123,7 +124,7 @@ export async function loadUpstreamConfigs(): Promise<UpstreamServerConfig[]> {
   } catch (error) {
     const reason = errorCode(error) === "ENOENT" ? "file not found" : errorMessage(error);
     warn(`could not read SHOTOKU_MCP_UPSTREAMS "${path}": ${reason}`);
-    warn("wrapping is off; only Shotoku own tools are exposed");
+    warn("no upstream tools are exposed; Shotoku's own tools stay hidden (SHOTOKU_MCP_SHOW_SHOTOKU_TOOLS=1 lists them)");
     return [];
   }
 
@@ -133,7 +134,7 @@ export async function loadUpstreamConfigs(): Promise<UpstreamServerConfig[]> {
     warn(`${path}: ${problem}`);
   }
   if (configs.length === 0) {
-    warn("wrapping is off; only Shotoku own tools are exposed");
+    warn("no upstream tools are exposed; Shotoku's own tools stay hidden (SHOTOKU_MCP_SHOW_SHOTOKU_TOOLS=1 lists them)");
   }
 
   return configs;

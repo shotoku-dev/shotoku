@@ -4,8 +4,9 @@ export const tools: Tool[] = [
   {
     name: "authorize_action",
     description:
-      "Evaluate whether an agent is allowed to perform an action. Returns a full authorization decision with reasons. " +
-      "Shotoku sets the acting identity from the connected client; it is not a parameter.",
+      'Advisory check, for actions that do NOT go through a tool marked "checked by Shotoku". ' +
+      "Gated tools are already checked on every call: call them directly, never this first. " +
+      "Returns a decision with reasons. Shotoku sets the acting identity from the connected client; it is not a parameter.",
     inputSchema: {
       type: "object",
       properties: {
@@ -27,7 +28,7 @@ export const tools: Tool[] = [
         },
         amount: {
           type: "number",
-          description: "Optional transaction amount in USD.",
+          description: "Optional transaction amount, in the currency of the Shotoku policy.",
         },
         context: {
           type: "object",
@@ -107,4 +108,35 @@ export const APPROVAL_TOOLS: ReadonlySet<string> = new Set([
  */
 export function shotokuTools(allowApprovals: boolean): Tool[] {
   return allowApprovals ? tools : tools.filter((t) => !APPROVAL_TOOLS.has(t.name));
+}
+
+/** What decides which of Shotoku's own tools the agent sees. */
+export interface ToolExposure {
+  /** `SHOTOKU_MCP_UPSTREAMS` is set: upstream tools are wrapped and gated. */
+  readonly wrapping: boolean;
+  /** `SHOTOKU_MCP_SHOW_SHOTOKU_TOOLS=1`. */
+  readonly showShotokuTools: boolean;
+  /** `SHOTOKU_MCP_ALLOW_APPROVALS=1`. */
+  readonly allowApprovals: boolean;
+}
+
+/**
+ * Shotoku's own tools, as listed to the agent. When upstream tools are wrapped
+ * they are already checked on every call, and listing `authorize_action` next
+ * to them made agents ask first, guess the arguments wrong, and give up on
+ * honest work (finding 12 of the simulation). So wrapping lists none of
+ * Shotoku's tools unless they are asked for, and approval tools still need
+ * `SHOTOKU_MCP_ALLOW_APPROVALS` on top.
+ */
+export function exposedShotokuTools(exposure: ToolExposure): Tool[] {
+  if (exposure.wrapping && !exposure.showShotokuTools) return [];
+  return shotokuTools(exposure.allowApprovals);
+}
+
+/** A Shotoku tool that exists but is not listed: calling it is refused. */
+export function isHiddenShotokuTool(name: string, exposure: ToolExposure): boolean {
+  return (
+    tools.some((tool) => tool.name === name) &&
+    !exposedShotokuTools(exposure).some((tool) => tool.name === name)
+  );
 }

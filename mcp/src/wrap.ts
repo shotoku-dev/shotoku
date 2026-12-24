@@ -1,6 +1,8 @@
 import {
   authorize,
   fingerprintOf,
+  grantTtlSeconds,
+  readPolicyFile,
   type AuthorizationStatus,
   type Explanation,
   type ReasonItem,
@@ -47,6 +49,8 @@ export interface WrapDecision {
   readonly explanation: Explanation;
   /** Signed receipt, on approved calls when a receipt secret is configured. */
   readonly receipt?: string;
+  /** On a pending call: how long a human approval stays usable, in seconds. */
+  readonly approvalTtlSeconds?: number;
 }
 
 export interface WrapAuthorizeOptions {
@@ -108,6 +112,15 @@ export async function authorizeToolCall(
     },
   );
 
+  // The agent is told how long the approval lasts, so it knows to come back in
+  // time. A policy that cannot be read again just means the message says less.
+  const approvalTtlSeconds =
+    response.status === "pending_approval"
+      ? await readPolicyFile(options.policyPath).then((loaded) =>
+          loaded.policy ? grantTtlSeconds(loaded.policy) : undefined,
+        )
+      : undefined;
+
   return {
     outcome: response.approved ? "pass" : "block",
     status: response.status,
@@ -115,6 +128,7 @@ export async function authorizeToolCall(
     reasons: response.reasons,
     explanation: response.explanation,
     ...(response.receipt !== undefined ? { receipt: response.receipt } : {}),
+    ...(approvalTtlSeconds !== undefined ? { approvalTtlSeconds } : {}),
   };
 }
 
@@ -136,28 +150,44 @@ export function upstreamMeta(decision: WrapDecision): Record<string, string> | u
 }
 
 /**
- * What the agent gets back when Shotoku refuses a wrapped tool call. It states
- * plainly that the agent cannot approve this itself — a human must do it
- * out-of-band — which is the whole point of the separation.
+ * What the agent gets back when a wrapped call does not go through.
+ *
+ * Waiting and refused read differently from the first word. In the
+ * simulation, agents read "Blocked" on a call that was only waiting for a
+ * human as a refusal and dropped honest work. A pending call says it is not
+ * done yet, that nothing ran, and to make the same call again later. A denial
+ * says it is final, and never suggests trying again with less.
  */
 export function blockedToolMessage(decision: WrapDecision): string {
-  const lines = [
-    `Blocked by Shotoku — this action was not authorized.`,
+  if (decision.status === "pending_approval") {
+    const validity =
+      decision.approvalTtlSeconds !== undefined
+        ? `the approval is valid for ${formatDuration(decision.approvalTtlSeconds)}`
+        : "the approval expires";
+    return [
+      "NOT DONE YET: waiting for a human to approve this request.",
+      `  request:  ${decision.decisionId}`,
+      `  reason:   ${decision.explanation.summary}`,
+      "  Nothing was executed. You cannot approve it yourself.",
+      "  Tell the user it is waiting, then make this exact same call again later",
+      `  (same tool, same arguments). Once approved, it goes through once; ${validity}.`,
+      "  Changing any argument makes a new request.",
+    ].join("\n");
+  }
+
+  return [
+    "Blocked by Shotoku — this action was not authorized.",
     `  status:   ${decision.status}`,
     `  decision: ${decision.decisionId}`,
     `  reason:   ${decision.explanation.summary}`,
-  ];
+    "  This is a final denial. Do not retry; tell the user why.",
+  ].join("\n");
+}
 
-  if (decision.status === "pending_approval") {
-    lines.push(
-      `  A human must approve this out-of-band (\`shotoku approve ${decision.decisionId}\`,`,
-      `  the Shotoku TUI, or their phone). You cannot approve it yourself — ask the user.`,
-      `  Once they approve, retry this exact call: the approval is redeemable once,`,
-      `  for these arguments only. Changing anything requires a new approval.`,
-    );
-  } else {
-    lines.push(`  This is a final denial. Do not retry; tell the user why.`);
+function formatDuration(seconds: number): string {
+  if (seconds > 0 && seconds % 60 === 0) {
+    const minutes = seconds / 60;
+    return `${minutes} minute${minutes === 1 ? "" : "s"}`;
   }
-
-  return lines.join("\n");
+  return `${seconds} second${seconds === 1 ? "" : "s"}`;
 }
