@@ -409,6 +409,9 @@ export interface LedgerSnapshot {
 
   /** Human denials not superseded by a later approval of the same request. */
   readonly openDenials?: readonly OpenDenial[];
+
+  /** The policy fingerprint the ledger saw last. See `policyFingerprint`. */
+  readonly policyHash?: string;
 }
 
 /** A human denial, which refuses identical requests for `denialTtlSeconds`. */

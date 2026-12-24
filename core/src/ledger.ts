@@ -778,6 +778,7 @@ export async function getLedgerSnapshot(
   }
 
   const verdicts = deriveHumanVerdicts(records);
+  const lastHash = lastPolicyHash(records);
 
   return {
     dailyTotals,
@@ -786,6 +787,7 @@ export async function getLedgerSnapshot(
     windowStart: windowStart.toISOString(),
     openGrants: verdicts.grants,
     openDenials: verdicts.denials,
+    ...(lastHash !== undefined ? { policyHash: lastHash } : {}),
   };
 }
 

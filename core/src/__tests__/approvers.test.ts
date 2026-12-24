@@ -1,11 +1,16 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 import { authorize } from "../authorize.js";
 import { approve, deny } from "../approve.js";
-import { getApprovalRejections, getLedgerIntegrity, getPendingApprovals } from "../ledger.js";
+import {
+  getApprovalRejections,
+  getLedgerIntegrity,
+  getPendingApprovals,
+  readDecisions,
+} from "../ledger.js";
 import { fingerprintOf } from "../grant.js";
 import { validatePolicy } from "../validation.js";
 import { policyWarnings } from "../warnings.js";
@@ -115,11 +120,8 @@ describe("approvers on a rule", () => {
 
   it("records the required approvers on the pending decision", async () => {
     const pending = await pay(4200);
-    const line = (await readFile(ledgerPath, "utf8")).trim().split("\n")[0]!;
-    expect(JSON.parse(line)).toMatchObject({
-      decisionId: pending.decisionId,
-      approvers: ["cfo"],
-    });
+    const [entry] = await readDecisions(ledgerPath);
+    expect(entry).toMatchObject({ decisionId: pending.decisionId, approvers: ["cfo"] });
   });
 
   it("resolves roles with the policy as it is now", async () => {
@@ -151,7 +153,7 @@ describe("approvers on a rule", () => {
       () => undefined,
     );
     const report = await getLedgerIntegrity(ledgerPath);
-    expect(report.recordCount).toBe(2);
+    expect(report.recordCount).toBe(3); // policy_change, decision, approval_rejected
   });
 });
 

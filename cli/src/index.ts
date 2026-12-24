@@ -24,7 +24,9 @@ import {
   validStatuses,
   verifyReceipt,
   verifySignedSnapshot,
+  getApprovalRejections,
   getLedgerIntegrity,
+  getPolicyChanges,
   formatMoney,
   type AuthorizationStatus,
 } from "@shotoku/core";
@@ -174,9 +176,18 @@ program
     };
     const entries = await readDecisions(ledgerPath, readOpts);
     const approvals = await readApprovals(ledgerPath);
+    // Policy changes are shown only on an unfiltered history: between filtered
+    // rows they would sit next to decisions they did not separate.
+    const unfiltered = Object.keys(readOpts).length === 0;
 
     const historyOpts: HistoryOptions = {
       approvals,
+      ...(unfiltered
+        ? {
+            policyChanges: await getPolicyChanges(ledgerPath),
+            rejections: await getApprovalRejections(ledgerPath),
+          }
+        : {}),
       ...(opts.actor !== undefined && { actor: opts.actor }),
       ...(opts.since !== undefined && { since: opts.since }),
       ...(opts.status !== undefined && { status: opts.status }),

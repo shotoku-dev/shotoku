@@ -102,7 +102,9 @@ describe("ledger stays intact under concurrent writers", () => {
       ),
     );
 
-    expect((await getLedgerIntegrity(ledgerPath)).recordCount).toBe(WRITERS);
+    // Invalid requests are recorded before any policy is read; the valid ones
+    // share one policy_change, written by whichever got the lock first.
+    expect((await getLedgerIntegrity(ledgerPath)).recordCount).toBe(WRITERS + 1);
   });
 
   /**
@@ -131,7 +133,7 @@ describe("ledger stays intact under concurrent writers", () => {
     ]);
 
     const report = await getLedgerIntegrity(ledgerPath);
-    expect(report.recordCount).toBe(15); // 5 seeded + 5 approvals + 5 racing
+    expect(report.recordCount).toBe(16); // policy_change + 5 seeded + 5 approvals + 5 racing
     expect(await getPendingApprovals(ledgerPath)).toHaveLength(5);
   }, 20_000);
 });
@@ -256,7 +258,7 @@ describe("a grant is redeemed exactly once under concurrency", () => {
     );
 
     const report = await getLedgerIntegrity(ledgerPath);
-    expect(report.recordCount).toBe(WRITERS + 2); // seed + approval + retries
+    expect(report.recordCount).toBe(WRITERS + 3); // policy_change + seed + approval + retries
   }, 30_000);
 });
 

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { parse } from "yaml";
 import type { AuthorizeRequest, AuthorizeResponse, Policy } from "./types.js";
 import {
@@ -11,7 +11,13 @@ import {
   policyCurrency,
 } from "./policy.js";
 import { findToolMapping, readToolArguments } from "./arguments.js";
-import { appendDecision, getLedgerSnapshot, withLedgerLock } from "./ledger.js";
+import {
+  appendDecision,
+  appendPolicyChange,
+  getLedgerSnapshot,
+  withLedgerLock,
+} from "./ledger.js";
+import { policyFingerprint } from "./fingerprint.js";
 import { buildExplanation } from "./explain.js";
 import { createReceipt } from "./receipt.js";
 import { ShotokuError, errorCode, errorMessage } from "./errors.js";
@@ -292,6 +298,7 @@ async function decide(
   requestForLedger: AuthorizeRequest,
   loadedPolicy: Policy,
   options: {
+    readonly policyPath: string;
     readonly ledgerPath: string;
     readonly receiptSecret?: string;
     readonly receiptTtlSeconds?: number;
@@ -367,12 +374,34 @@ async function decide(
       ...(receipt !== undefined ? { receipt } : {}),
     };
 
+    // A policy the ledger has not seen gets its own record first, so the
+    // ledger shows when the rules changed between two verdicts (finding 6).
+    const policyHash = policyFingerprint(loadedPolicy);
+    if (snapshot.policyHash !== policyHash) {
+      const modified = await stat(options.policyPath).then(
+        (info) => info.mtime.toISOString(),
+        () => undefined,
+      );
+      await appendPolicyChange(
+        {
+          kind: "policy_change",
+          changeId: `pol_${randomBytes(6).toString("hex")}`,
+          timestamp,
+          previousHash: snapshot.policyHash ?? null,
+          policyHash,
+          ...(modified !== undefined ? { fileModifiedAt: modified } : {}),
+        },
+        options.ledgerPath,
+      );
+    }
+
     await appendDecision(
       {
         decisionId: id,
         timestamp,
         request: requestForLedger,
         response,
+        policyHash,
         // Recording the grant here is also what spends it: a grant is open only
         // while no decision references it.
         ...(grant !== undefined ? { grant } : {}),

@@ -17,3 +17,4 @@ export * from "./recipient.js";
 export * from "./arguments.js";
 export * from "./anchor.js";
 export * from "./warnings.js";
+export * from "./fingerprint.js";
