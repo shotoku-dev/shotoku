@@ -40,6 +40,11 @@ AI agents (finding numbers are the simulation's).
 - **`shotoku agent add | list | remove`** manages those tokens; only a hash is
   stored. `addAgent()`, `removeAgent()`, `readAgents()` and `identifyAgent()`
   do the same from code. (cli, core)
+- **Keyless API calls** through the gateway (run from the repository, not
+  published). The agent calls `http://127.0.0.1:8788/<api>/...` with its token;
+  Shotoku checks the policy, adds the real key and forwards the call. Resources
+  read `POST api.stripe.com/v1/refunds`, and `tools:` reads the amount from the
+  body. Set `SHOTOKU_GATEWAY_APIS`. See `docs/guides/api-keys.md`.
 - Upstream servers that crash, or whose PayPal token runs out, are started
   again before the next call instead of staying dead until the host restarts.
   An approved call that got no answer says it may have gone through. (mcp)
@@ -54,6 +59,8 @@ AI agents (finding numbers are the simulation's).
 
 ### Fixed
 
+- The gateway listened on every network interface. It now listens on
+  `127.0.0.1` only.
 - Naming a policy or ledger inside a folder this user may not open no longer
   fails with a raw `EPERM`/`EACCES` before the file is even tried. (core)
 

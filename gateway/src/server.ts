@@ -1,9 +1,8 @@
 import http from "node:http";
 import net from "node:net";
-import {
-  authorizeHttpRequest,
-  type GatewayDecision,
-} from "./authorize-request.js";
+import { handleApiRequest } from "./api-proxy.js";
+import { authorizeHttpRequest } from "./authorize-request.js";
+import { blockedBody } from "./blocked.js";
 import type { GatewayConfig } from "./config.js";
 
 function actorFrom(
@@ -12,22 +11,6 @@ function actorFrom(
 ): string {
   const header = headers["x-shotoku-actor"];
   return typeof header === "string" && header.length > 0 ? header : defaultActor;
-}
-
-/** JSON body returned to the agent when Shotoku refuses a request. */
-function blockedBody(decision: GatewayDecision): string {
-  return `${JSON.stringify(
-    {
-      error: "blocked_by_shotoku",
-      status: decision.status,
-      decisionId: decision.decisionId,
-      summary: decision.explanation.summary,
-      ...(decision.explanation.hint ? { hint: decision.explanation.hint } : {}),
-      reasons: decision.reasons,
-    },
-    null,
-    2,
-  )}\n`;
 }
 
 /** Resolve the target host/path of a forward-proxy request. */
@@ -161,10 +144,20 @@ async function handleConnect(
  * Approved → forwarded; denied/pending → refused with a `403` and the decision
  * ID. This holds for traffic sent through the proxy. An agent that can open its
  * own connection, by ignoring HTTP_PROXY for instance, does not go through it.
+ *
+ * With `keyless` configured it is a reverse proxy instead, for the APIs whose
+ * keys it holds, and only that. The forward proxy believes any caller about
+ * who it is; left on beside the other, it would let one agent write decisions
+ * and spend budgets under another's name, and reach any host the policy allows
+ * without a token. Running both means running two gateways.
  */
 export function createGatewayServer(config: GatewayConfig): http.Server {
+  const { keyless } = config;
   const server = http.createServer((req, res) => {
-    void handleRequest(req, res, config).catch(() => {
+    const handled = keyless
+      ? handleApiRequest(req, res, { ...config, ...keyless })
+      : handleRequest(req, res, config);
+    void handled.catch(() => {
       if (!res.headersSent) {
         res.writeHead(500, { "content-type": "text/plain" });
       }
@@ -173,6 +166,11 @@ export function createGatewayServer(config: GatewayConfig): http.Server {
   });
 
   server.on("connect", (req, socket, head) => {
+    if (keyless) {
+      socket.on("error", () => socket.destroy());
+      socket.end("HTTP/1.1 405 Method Not Allowed\r\ncontent-length: 0\r\n\r\n");
+      return;
+    }
     void handleConnect(req, socket as net.Socket, head, config).catch(() => {
       (socket as net.Socket).destroy();
     });

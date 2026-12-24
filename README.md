@@ -338,6 +338,7 @@ The `defaultVerdict` applies — `pending_approval` unless you set otherwise. It
 - [API reference](docs/reference/api.md) — every function and type
 - [MCP integration](docs/guides/mcp.md) — connect an agent, wrap MCP servers, price their tools
 - [Run Shotoku as its own user](docs/guides/serve.md) — for agents that have a terminal
+- [Call an API without giving the agent its key](docs/guides/api-keys.md) — the gateway adds it, after the policy check
 - [Dashboard](docs/guides/dashboard.md) — approvals, budgets and history in the browser
 - [Approve from your phone](docs/guides/phone-approvals.md) — Telegram approvals with one tap
 - [x402 integration](docs/guides/x402.md) — authorize agent payments

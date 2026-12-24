@@ -184,7 +184,7 @@ The server does not start with a policy it cannot read, a ledger it cannot write
 
 ## What this does not cover
 
-- **Another copy of a key**: a `.env` file, a browser you are logged in with.
+- **Another copy of a key**: a `.env` file, a browser you are logged in with. An agent that calls an API from its terminal does not need the key either: see [Call an API without giving the agent its key](api-keys.md).
 - **Administrator rights.** An agent started from an administrator terminal can open everything. On Windows, an agent can also raise the "Do you want to allow this app" prompt: refuse the ones you did not ask for.
 - **Anything that needs no key.** Gating an Obsidian server does not stop a terminal from deleting the notes.
 - **What an approved agent does next.** Shotoku decides whether a call goes through, not whether it was a good idea.
