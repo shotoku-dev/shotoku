@@ -34,6 +34,12 @@ AI agents (finding numbers are the simulation's).
 
 - `readPolicyFile()`: reads and validates a policy without throwing. (core)
 
+### Fixed
+
+- On Windows, a ledger lockfile briefly held open by another process (an
+  antivirus scan, say) failed the call with EBUSY instead of waiting for the
+  lock, as EPERM and EACCES already did. (core)
+
 ## v0.4.1 — 2026-12-23
 
 `@shotoku/core` 0.4.1, `shotoku-cli` 0.3.1, `shotoku-mcp` 0.3.1 (the CLI and

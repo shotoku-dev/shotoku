@@ -280,4 +280,13 @@ describe("lockfile contention", () => {
     expect(isLockContention("EPERM", "linux")).toBe(false);
     expect(isLockContention("ENOSPC", "win32")).toBe(false);
   });
+
+  // A lockfile another process holds open without delete sharing (an
+  // antivirus scan, say) fails the exclusive create with a sharing
+  // violation, which Node reports as EBUSY. It clears in milliseconds.
+  it("treats EBUSY as contention on Windows only", async () => {
+    const { isLockContention } = await import("../ledger.js");
+    expect(isLockContention("EBUSY", "win32")).toBe(true);
+    expect(isLockContention("EBUSY", "linux")).toBe(false);
+  });
 });

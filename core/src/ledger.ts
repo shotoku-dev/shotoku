@@ -314,12 +314,14 @@ async function removeStaleLock(lockPath: string): Promise<void> {
  *
  * EEXIST everywhere. On Windows also EPERM and EACCES: a lockfile its holder
  * has just deleted stays "delete pending" until every handle on it closes, and
- * creating it again in that window fails with one of those instead. A real
- * permission problem still surfaces, as a lock timeout after a few seconds.
+ * creating it again in that window fails with one of those instead. And EBUSY:
+ * another process (an antivirus scan, say) holding the lockfile open without
+ * delete sharing. A real permission problem still surfaces, as a lock timeout
+ * after a few seconds.
  */
 export function isLockContention(code: unknown, platform: string = process.platform): boolean {
   if (code === "EEXIST") return true;
-  return platform === "win32" && (code === "EPERM" || code === "EACCES");
+  return platform === "win32" && (code === "EPERM" || code === "EACCES" || code === "EBUSY");
 }
 
 /**
